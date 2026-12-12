@@ -402,7 +402,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                           padding-inline="m"
                           border-radius="m"
                           background=${t.type === 'user'
-                            ? 'primary-container'
+                            ? 'user-bubble'
                             : t.type === 'tool'
                               ? 'code'
                               : 'surface-container'}
@@ -516,6 +516,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                       ${this.steps.map(
                         (s) => html`
                           <lustrous-timeline-item
+                            compact
                             status=${s.kind === 'completed' ? 'past' : 'active'}
                             icon=${s.kind === 'error' ? 'error' : nothing}
                             heading=${s.kind}

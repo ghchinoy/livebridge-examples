@@ -359,7 +359,7 @@ export class VisualConciergeApp extends LustrousElement {
               </lustrous-togglable-button>
               <lustrous-togglable-button
                 size="s"
-                icon="devices"
+                icon="screenShare"
                 .selected=${this.live.isScreenShareActive}
                 ?disabled=${!active}
                 @lustrous-change=${(e: Event) => {
@@ -409,7 +409,7 @@ export class VisualConciergeApp extends LustrousElement {
                           padding-inline="m"
                           border-radius="m"
                           background=${t.type === 'user'
-                            ? 'primary-container'
+                            ? 'user-bubble'
                             : t.type === 'tool'
                               ? 'code'
                               : 'surface-container'}

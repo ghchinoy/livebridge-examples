@@ -88,7 +88,7 @@ function activePalette() {
     outlineVariant: c['outline-variant'] ?? (isDark ? '#334155' : '#cbd5e1'),
     outline: c.outline ?? (isDark ? '#8496ae' : '#64748b'),
     onSurfaceVariant:
-      c['on-surface-variant'] ?? (isDark ? '#94a3b8' : '#475569'),
+      c['on-surface-variant'] ?? (isDark ? '#9aa9be' : '#475569'),
     onSurface: c['on-surface'] ?? (isDark ? '#f1f5f9' : '#0f172a'),
     warning: c.warning ?? (isDark ? '#fbbf24' : '#b45309'),
     accent: c.accent ?? (isDark ? '#60a5fa' : '#1d4ed8'),
@@ -476,7 +476,7 @@ session.addEventListener('change', () => {
       box.setAttribute(
         'background',
         t.type === 'user'
-          ? 'primary-container'
+          ? 'user-bubble'
           : t.type === 'tool'
             ? 'code'
             : 'surface-container',

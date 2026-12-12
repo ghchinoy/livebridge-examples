@@ -390,7 +390,7 @@ function CoachApp() {
                     border-radius="m"
                     background={
                       item.type === 'user'
-                        ? 'primary-container'
+                        ? 'user-bubble'
                         : item.type === 'tool'
                           ? 'code'
                           : 'surface-container'
