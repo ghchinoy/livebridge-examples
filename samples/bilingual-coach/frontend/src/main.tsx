@@ -358,7 +358,6 @@ function CoachApp() {
                 ref={videoRef}
                 className="avatar-video"
                 playsInline
-                autoPlay
               />
             </lustrous-box>
           )}

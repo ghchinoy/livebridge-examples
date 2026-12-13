@@ -254,7 +254,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
               overflow="hidden"
               ?hidden=${this.selectedMode !== 'avatar'}
             >
-              <video id="avatar" playsinline autoplay></video>
+              <video id="avatar" playsinline></video>
             </lustrous-box>
 
             <lustrous-select

@@ -59,6 +59,11 @@ func newConciergeMux(connector livebridge.Connector, defaultModel string) *http.
 		Registry:         reg,
 		AllowedModels:    allowedModels,
 		AllowedLocations: []string{livebridge.DefaultLocation},
+		ClientOverridePolicy: livebridge.ClientOverridePolicy{
+			AllowMode:             true,
+			AllowAvatar:           true,
+			AllowVoiceAndLanguage: true,
+		},
 		Defaults: livebridge.SessionSpec{
 			Mode:                     livebridge.ModeAvatar,
 			Model:                    defaultModel,

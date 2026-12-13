@@ -54,6 +54,14 @@ func newCoachMux(connector livebridge.Connector, defaultModel string) *http.Serv
 		Registry:         reg,
 		AllowedModels:    []string{defaultModel, "gemini-3.5-flash-lite-live-preview"},
 		AllowedLocations: []string{livebridge.DefaultLocation},
+		ClientOverridePolicy: livebridge.ClientOverridePolicy{
+			AllowMode:              true,
+			AllowAvatar:            true,
+			AllowVoiceAndLanguage:  true,
+			AllowWelcomeMessage:    true,
+			AllowSystemInstruction: true,
+			AllowVAD:               true,
+		},
 		Defaults: livebridge.SessionSpec{
 			Mode:                     livebridge.ModeAudio,
 			Model:                    defaultModel,

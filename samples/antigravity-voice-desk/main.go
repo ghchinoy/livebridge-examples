@@ -19,10 +19,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -77,11 +80,18 @@ func newVoiceDeskMux(
 		defer func() { _ = ws.Close() }()
 
 		ws.SetReadLimit(livebridge.MaxInitialConfigBytes)
+		_ = ws.Conn().SetReadDeadline(time.Now().Add(livebridge.DefaultInitialConfigTimeout))
 		var clientSpec livebridge.SessionSpec
 		if err := ws.ReadJSON(&clientSpec); err != nil {
-			ws.WriteCloseAndDrain(websocket.CloseInvalidFramePayloadData, "Invalid session config")
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				ws.WriteCloseAndDrain(websocket.ClosePolicyViolation, "Initial session config timeout")
+			} else {
+				ws.WriteCloseAndDrain(websocket.CloseInvalidFramePayloadData, "Invalid session config")
+			}
 			return
 		}
+		_ = ws.Conn().SetReadDeadline(time.Time{})
 		ws.SetReadLimit(livebridge.MaxClientMessageBytes)
 
 		ctx, cancel := context.WithCancel(r.Context())
@@ -104,12 +114,20 @@ func newVoiceDeskMux(
 			ProactiveAudio:           livebridge.Bool(true),
 			ContextWindowCompression: livebridge.Bool(true),
 		}
-		spec := livebridge.MergeSessionSpec(
+		spec, rejected := livebridge.MergeSessionSpecWithPolicy(
 			defaults,
 			clientSpec,
 			[]string{defaultLiveModel, "gemini-3.5-flash-lite-live-preview"},
 			[]string{livebridge.DefaultLocation},
+			livebridge.ClientOverridePolicy{
+				AllowMode:             true,
+				AllowAvatar:           true,
+				AllowVoiceAndLanguage: true,
+			},
 		)
+		if len(rejected) > 0 {
+			slog.Warn("ignored disallowed client SessionSpec overrides", "fields", rejected)
+		}
 		spec.ServerDeclarations = reg.Declarations()
 
 		liveCfg, err := livebridge.BuildConnectConfig(spec)
@@ -128,13 +146,14 @@ func newVoiceDeskMux(
 		defer unsub()
 
 		bridge := livebridge.NewBridge(ctx, ws, upstream, livebridge.BridgeConfig{
-			Mode:            spec.Mode,
-			Model:           spec.Model,
-			Location:        spec.Location,
-			GreetingPrompt:  spec.EffectiveGreetingPrompt(),
-			EmitSessionInfo: true,
-			Tools:           livebridge.NewToolRunner(livebridge.ToolRunnerConfig{Registry: reg}),
-			Alerts:          alertCh,
+			Mode:             spec.Mode,
+			Model:            spec.Model,
+			Location:         spec.Location,
+			GreetingPrompt:   spec.EffectiveGreetingPrompt(),
+			EmitSessionInfo:  true,
+			EmitTurnComplete: spec.Mode == livebridge.ModeAvatar,
+			Tools:            livebridge.NewToolRunner(livebridge.ToolRunnerConfig{Registry: reg}),
+			Alerts:           alertCh,
 			FormatAlert: func(a livebridge.Alert) (string, any) {
 				prompt := livebridge.FormatUntrustedAlert(
 					"Summarize the completed Antigravity sandbox result for the user in 1-2 clear sentences.",

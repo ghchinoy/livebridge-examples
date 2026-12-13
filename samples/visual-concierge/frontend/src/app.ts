@@ -257,7 +257,7 @@ export class VisualConciergeApp extends LustrousElement {
               border-radius="l"
               overflow="hidden"
             >
-              <video id="avatar" playsinline autoplay></video>
+              <video id="avatar" playsinline></video>
               <video id="pip" playsinline autoplay muted ?hidden=${!showPip}></video>
             </lustrous-box>
 
