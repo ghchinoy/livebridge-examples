@@ -12,10 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { PRESET_AVATARS, type LiveSessionMode } from '@ghchinoy/livebridge';
+import {
+  PRESET_AVATARS,
+  type LiveSession,
+  type LiveSessionMode,
+} from '@ghchinoy/livebridge';
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { useLiveSession } from './useLiveSession';
+import { useLiveSession, useMicLevel } from './useLiveSession';
 import '@ghchinoy/lustrous-lit/fonts.css';
 import '@ghchinoy/lustrous-lit/theme.css';
 import '@ghchinoy/lustrous-lit/components/lustrous-badge';
@@ -119,6 +123,18 @@ const THEME_OPTIONS: readonly LustrousSegmentOption[] = [
   { value: 'dark', label: 'Dark', icon: 'darkMode' },
 ];
 
+function MicLevelMeter({ session }: { session: LiveSession }) {
+  const level = useMicLevel(session);
+  return (
+    <lustrous-progress-bar
+      value={level}
+      tone="accent"
+      label="Microphone input level"
+      decorative
+    />
+  );
+}
+
 function CoachApp() {
   const {
     session,
@@ -126,7 +142,6 @@ function CoachApp() {
     isConnected,
     isTerminating,
     isRecording,
-    micRms,
     lastWarning,
     transcript,
   } = useLiveSession({ mode: 'audio' });
@@ -336,12 +351,7 @@ function CoachApp() {
               End Session
             </lustrous-button>
             <lustrous-flex-item grow="1" min-width="120px">
-              <lustrous-progress-bar
-                value={Math.min(100, Math.round(micRms * 260))}
-                tone="accent"
-                label="Microphone input level"
-                decorative
-              />
+              <MicLevelMeter session={session} />
             </lustrous-flex-item>
           </lustrous-flex>
 
