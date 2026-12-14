@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -123,6 +124,25 @@ func TestWhiteboardArchitect_GetBoardAndVisualCanvasRelay(t *testing.T) {
 	const wantOrder = "tool:get_board,video:image/jpeg,tool:add_node"
 	if gotOrder != wantOrder {
 		t.Errorf("newWhiteboardMux(get_board + add_node) upstream order = %q, want %q", gotOrder, wantOrder)
+	}
+}
+
+func TestWhiteboardArchitect_WebmcpHeaders(t *testing.T) {
+	t.Setenv("WEBMCP_OT_TOKEN", "tokRunApp==, tokCustom==")
+	sess := &boardFakeSession{recvCh: make(chan *genai.LiveServerMessage, 1), done: make(chan struct{})}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	newWhiteboardMux(boardFakeConnector{s: sess}, livebridge.DefaultModel).ServeHTTP(rec, req)
+
+	resp := rec.Result()
+	defer func() { _ = resp.Body.Close() }()
+
+	if got := resp.Header.Get("Permissions-Policy"); got != livebridge.DefaultWebmcpPermissionsPolicy {
+		t.Errorf("Permissions-Policy = %q, want %q", got, livebridge.DefaultWebmcpPermissionsPolicy)
+	}
+	ot := resp.Header.Values("Origin-Trial")
+	if len(ot) != 2 || ot[0] != "tokRunApp==" || ot[1] != "tokCustom==" {
+		t.Errorf("Origin-Trial headers = %q, want [tokRunApp== tokCustom==]", ot)
 	}
 }
 

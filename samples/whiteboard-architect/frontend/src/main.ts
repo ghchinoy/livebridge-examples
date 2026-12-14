@@ -189,12 +189,58 @@ function renderBoardAndSnapshot(): string {
 }
 
 const toolHost = new WebmcpToolHost();
-await toolHost.register([
+const toolsReady = toolHost.register([
   {
     name: 'get_board',
+    title: 'Inspect whiteboard state',
     description:
       'Read the current whiteboard state (monotonic revision, canvas size, node IDs/labels/coordinates, edges, and freehand stroke count) without mutating the board.',
     inputSchema: { type: 'object', properties: {} },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        revision: { type: 'number', description: 'Monotonic board revision counter.' },
+        canvas: {
+          type: 'object',
+          description: 'Canvas dimensions in pixels.',
+          properties: {
+            width: { type: 'number', description: 'Canvas width in pixels.' },
+            height: { type: 'number', description: 'Canvas height in pixels.' },
+          },
+          required: ['width', 'height'],
+        },
+        nodes: {
+          type: 'array',
+          description: 'Current diagram nodes placed on the whiteboard.',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Unique node identifier.' },
+              label: { type: 'string', description: 'Displayed node title.' },
+              x: { type: 'number', description: 'Node center X coordinate.' },
+              y: { type: 'number', description: 'Node center Y coordinate.' },
+              highlighted: { type: 'boolean', description: 'Whether the node is highlighted.' },
+            },
+            required: ['id', 'label', 'x', 'y', 'highlighted'],
+          },
+        },
+        edges: {
+          type: 'array',
+          description: 'Directed connectors between diagram nodes.',
+          items: {
+            type: 'object',
+            properties: {
+              from: { type: 'string', description: 'Source node ID.' },
+              to: { type: 'string', description: 'Target node ID.' },
+              label: { type: 'string', description: 'Optional connector label.' },
+            },
+            required: ['from', 'to', 'label'],
+          },
+        },
+        strokeCount: { type: 'number', description: 'Number of user freehand strokes on the board.' },
+      },
+      required: ['revision', 'canvas', 'nodes', 'edges', 'strokeCount'],
+    },
     readOnly: true,
     untrusted: true,
     execute: async () => ({
@@ -215,6 +261,7 @@ await toolHost.register([
   },
   {
     name: 'add_node',
+    title: 'Add or update diagram node',
     description:
       'Place or update a labeled architecture node on the 640x400 canvas.',
     inputSchema: {
@@ -226,6 +273,18 @@ await toolHost.register([
         y: { type: 'number', description: 'Y coordinate in 50..350' },
       },
       required: ['id', 'label', 'x', 'y'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', description: 'Result status ("added").' },
+        id: { type: 'string', description: 'Added or updated node ID.' },
+        x: { type: 'number', description: 'Clamped node X coordinate.' },
+        y: { type: 'number', description: 'Clamped node Y coordinate.' },
+        totalNodes: { type: 'number', description: 'Total nodes currently on the board.' },
+        revision: { type: 'number', description: 'Updated monotonic board revision.' },
+      },
+      required: ['status', 'id', 'x', 'y', 'totalNodes', 'revision'],
     },
     untrusted: true,
     execute: async (args) => {
@@ -251,15 +310,27 @@ await toolHost.register([
   },
   {
     name: 'connect_nodes',
+    title: 'Connect diagram nodes',
     description: 'Draw or update a labeled connector between two node IDs.',
     inputSchema: {
       type: 'object',
       properties: {
-        from: { type: 'string' },
-        to: { type: 'string' },
-        label: { type: 'string' },
+        from: { type: 'string', description: 'Source node ID already on the board.' },
+        to: { type: 'string', description: 'Target node ID already on the board.' },
+        label: { type: 'string', description: 'Optional protocol or data-flow label for the connector.' },
       },
       required: ['from', 'to'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', description: 'Result status ("connected").' },
+        from: { type: 'string', description: 'Source node ID.' },
+        to: { type: 'string', description: 'Target node ID.' },
+        totalEdges: { type: 'number', description: 'Total connectors currently on the board.' },
+        revision: { type: 'number', description: 'Updated monotonic board revision.' },
+      },
+      required: ['status', 'from', 'to', 'totalEdges', 'revision'],
     },
     untrusted: true,
     execute: async (args) => {
@@ -292,11 +363,22 @@ await toolHost.register([
   },
   {
     name: 'highlight_node',
+    title: 'Highlight diagram node',
     description: 'Highlight an existing node ID in amber while discussing it.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: { type: 'string', description: 'Node ID to highlight on the canvas.' },
+      },
       required: ['id'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        highlighted: { type: 'string', description: 'Highlighted node ID.' },
+        revision: { type: 'number', description: 'Updated monotonic board revision.' },
+      },
+      required: ['highlighted', 'revision'],
     },
     execute: async (args) => {
       const id = boundedText(args.id, 'id', 64);
@@ -317,9 +399,18 @@ await toolHost.register([
   },
   {
     name: 'clear_board',
+    title: 'Clear whiteboard',
     description:
       'Clear all nodes, edges, and freehand strokes from the board. Confirm with the user before calling.',
     inputSchema: { type: 'object', properties: {} },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        cleared: { type: 'boolean', description: 'True when the board was cleared.' },
+        revision: { type: 'number', description: 'Updated monotonic board revision.' },
+      },
+      required: ['cleared', 'revision'],
+    },
     consequential: true,
     execute: async () => {
       nodes.clear();
@@ -333,6 +424,9 @@ await toolHost.register([
     },
   },
 ]);
+toolHost.waitForToolsUntil(toolsReady);
+window.addEventListener('pagehide', () => toolHost.unregisterAll());
+await toolsReady;
 
 const session = new LiveSession({ mode: 'audio', toolHost });
 

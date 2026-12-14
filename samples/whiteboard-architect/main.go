@@ -53,7 +53,7 @@ func main() {
 	log.Fatal(livebridge.NewHTTPServer(addr, newWhiteboardMux(clients, model)).ListenAndServe())
 }
 
-func newWhiteboardMux(connector livebridge.Connector, defaultModel string) *http.ServeMux {
+func newWhiteboardMux(connector livebridge.Connector, defaultModel string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /ws/live", livebridge.NewDynamicHandler(livebridge.DynamicHandlerConfig{
 		Connector: connector,
@@ -78,13 +78,9 @@ func newWhiteboardMux(connector livebridge.Connector, defaultModel string) *http
 	}))
 
 	if _, err := os.Stat("frontend/dist"); err == nil {
-		fs := http.FileServer(http.Dir("frontend/dist"))
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Permissions-Policy", "tools=(self)")
-			fs.ServeHTTP(w, r)
-		})
+		mux.Handle("/", http.FileServer(http.Dir("frontend/dist")))
 	}
-	return mux
+	return livebridge.WebmcpHeaders(livebridge.NewWebmcpHeadersFromEnv(), mux)
 }
 
 func envOr(key, fallback string) string {
