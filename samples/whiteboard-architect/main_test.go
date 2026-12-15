@@ -88,7 +88,7 @@ func TestWhiteboardArchitect_GetBoardAndVisualCanvasRelay(t *testing.T) {
 		t.Fatalf("newWhiteboardMux(get_board timing) frame = %+v (err=%v), want tool_timing", getTiming, err)
 	}
 
-	// 2. Mutating add_node sends JPEG snapshot strictly before tool response.
+	// 2. Mutating add_node embeds JPEG snapshot inline in FunctionResponse.Parts.
 	sess.recvCh <- &genai.LiveServerMessage{
 		ToolCall: &genai.LiveServerToolCall{
 			FunctionCalls: []*genai.FunctionCall{{
@@ -121,7 +121,7 @@ func TestWhiteboardArchitect_GetBoardAndVisualCanvasRelay(t *testing.T) {
 	sess.mu.Lock()
 	gotOrder := strings.Join(sess.events, ",")
 	sess.mu.Unlock()
-	const wantOrder = "tool:get_board,video:image/jpeg,tool:add_node"
+	const wantOrder = "tool:get_board,tool:add_node[image/jpeg]"
 	if gotOrder != wantOrder {
 		t.Errorf("newWhiteboardMux(get_board + add_node) upstream order = %q, want %q", gotOrder, wantOrder)
 	}
@@ -165,7 +165,11 @@ func (s *boardFakeSession) SendToolResponse(p genai.LiveSendToolResponseParamete
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range p.FunctionResponses {
-		s.events = append(s.events, "tool:"+r.Name)
+		ev := "tool:" + r.Name
+		if len(r.Parts) > 0 && r.Parts[0].InlineData != nil {
+			ev += "[" + r.Parts[0].InlineData.MIMEType + "]"
+		}
+		s.events = append(s.events, ev)
 	}
 	return nil
 }
