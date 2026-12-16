@@ -17,7 +17,13 @@ import {
   type LiveSessionInit,
   type TranscriptItem,
 } from '@ghchinoy/livebridge';
-import { useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 export interface LiveSessionSnapshot {
   status: string;
@@ -25,7 +31,6 @@ export interface LiveSessionSnapshot {
   isTerminating: boolean;
   isRecording: boolean;
   isMuted: boolean;
-  micRms: number;
   lastWarning: string;
   transcript: TranscriptItem[];
   sessionModel: string;
@@ -49,15 +54,38 @@ export function useLiveSession(init?: LiveSessionInit) {
   useEffect(() => {
     const sync = () => setSnapshot(readSnapshot(session));
     session.addEventListener('change', sync);
-    session.addEventListener('rms', sync);
     return () => {
       session.removeEventListener('change', sync);
-      session.removeEventListener('rms', sync);
       session.disconnect();
     };
   }, [session]);
 
   return { session, ...snapshot };
+}
+
+/**
+ * Subscribes a leaf component to quantized (`0`–`100`) microphone RMS updates
+ * without forcing parent session state consumers to re-render.
+ */
+export function useMicLevel(session: LiveSession): number {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      session.addEventListener('rms', onStoreChange);
+      session.addEventListener('change', onStoreChange);
+      return () => {
+        session.removeEventListener('rms', onStoreChange);
+        session.removeEventListener('change', onStoreChange);
+      };
+    },
+    [session],
+  );
+
+  const getSnapshot = useCallback(
+    () => Math.max(0, Math.min(100, Math.round(session.micRms * 260))),
+    [session],
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 function readSnapshot(s: LiveSession): LiveSessionSnapshot {
@@ -67,7 +95,6 @@ function readSnapshot(s: LiveSession): LiveSessionSnapshot {
     isTerminating: s.isTerminating,
     isRecording: s.isRecording,
     isMuted: s.isMuted,
-    micRms: s.micRms,
     lastWarning: s.lastWarning,
     transcript: s.transcript,
     sessionModel: s.sessionModel,
