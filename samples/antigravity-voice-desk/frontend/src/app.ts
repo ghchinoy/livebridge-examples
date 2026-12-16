@@ -19,6 +19,7 @@ import {
 } from '@ghchinoy/livebridge';
 import { LiveSessionController } from '@ghchinoy/livebridge/lit';
 import { css, html, nothing } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
 import '@ghchinoy/lustrous-lit/fonts.css';
 import '@ghchinoy/lustrous-lit/theme.css';
 import '@ghchinoy/lustrous-lit/components/lustrous-badge';
@@ -51,12 +52,14 @@ import {
 } from '@ghchinoy/lustrous-lit/theme';
 
 interface StepLog {
+  id: number;
   jobId: string;
   kind: string;
   detail: string;
   output?: string;
 }
 
+const MAX_STEPS = 200;
 const THEME_STORAGE_KEY = 'livebridge.antigravity-voice-desk.theme';
 
 const MODE_OPTIONS: readonly LustrousSelectOption[] = [
@@ -91,6 +94,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
   private artifactDataUrl = '';
   private artifactPath = '';
   private steps: StepLog[] = [];
+  private nextStepId = 0;
 
   private async startSession(): Promise<void> {
     this.live.session.lastWarning = '';
@@ -114,6 +118,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
           }
           this.steps = [
             {
+              id: ++this.nextStepId,
               jobId: String(msg.jobId ?? ''),
               kind: String(msg.kind ?? 'step'),
               detail: String(msg.detail ?? ''),
@@ -121,7 +126,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                 typeof msg.output === 'string' ? msg.output : undefined,
             },
             ...this.steps,
-          ];
+          ].slice(0, MAX_STEPS);
           this.requestUpdate();
         } else if (
           msg.type === 'sandbox_artifact' &&
@@ -513,7 +518,9 @@ export class AntigravityVoiceDesk extends LustrousElement {
                   </lustrous-text>`
                 : html`
                     <lustrous-timeline label="Sandbox execution steps">
-                      ${this.steps.map(
+                      ${repeat(
+                        this.steps,
+                        (s) => s.id,
                         (s) => html`
                           <lustrous-timeline-item
                             compact
