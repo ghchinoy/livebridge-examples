@@ -46,6 +46,10 @@ import {
   type LustrousChangeEvent,
   type LustrousThemePreference,
 } from '@ghchinoy/lustrous-lit/theme';
+import {
+  createSpectrumController,
+  type SpectrumController,
+} from './spectrum';
 
 // ── 1. Livebridge WebMCP Host, Session & Canvas Wiring ──────────────────────
 
@@ -79,7 +83,7 @@ const strokes: Point[][] = [];
 let activeStroke: Point[] | null = null;
 let revision = 0;
 
-function activePalette() {
+function resolvePalette() {
   const isDark = resolveLustrousTheme(document.documentElement) === 'dark';
   const c = isDark ? darkColors : lightColors;
   return {
@@ -94,6 +98,18 @@ function activePalette() {
     accent: c.accent ?? (isDark ? '#60a5fa' : '#1d4ed8'),
     tertiary: c.tertiary ?? (isDark ? '#5eead4' : '#0f766e'),
   };
+}
+
+type Palette = ReturnType<typeof resolvePalette>;
+let cachedPalette: Palette | null = null;
+
+function activePalette(): Palette {
+  return (cachedPalette ??= resolvePalette());
+}
+
+function refreshPalette(): Palette {
+  cachedPalette = resolvePalette();
+  return cachedPalette;
 }
 
 function boundedText(
@@ -425,7 +441,11 @@ const toolsReady = toolHost.register([
   },
 ]);
 toolHost.waitForToolsUntil(toolsReady);
-window.addEventListener('pagehide', () => toolHost.unregisterAll());
+let spectrumController: SpectrumController | null = null;
+window.addEventListener('pagehide', () => {
+  spectrumController?.stop();
+  toolHost.unregisterAll();
+});
 await toolsReady;
 
 const session = new LiveSession({ mode: 'audio', toolHost });
@@ -476,30 +496,25 @@ board.addEventListener('pointerup', () => {
   }
 });
 
-// 60 FPS Audio-Reactive AnalyserNode spectrum loop (keeps animating even when muted!)
-const freqBins = new Uint8Array(64);
-function drawSpectrum(): void {
-  const c = activePalette();
-  specCtx.fillStyle = c.surfaceDim;
-  specCtx.fillRect(0, 0, spectrum.width, spectrum.height);
-  const analyser = session.pcmPlayer.analyser;
-  if (analyser) {
-    analyser.getByteFrequencyData(freqBins);
-    const barW = spectrum.width / 32;
-    for (let i = 0; i < 32; i++) {
-      const h = (freqBins[i] / 255) * (spectrum.height - 6);
-      specCtx.fillStyle = session.isMuted ? c.outline : c.accent;
-      specCtx.fillRect(i * barW + 2, spectrum.height - h - 2, barW - 4, h);
-    }
-  }
-  requestAnimationFrame(drawSpectrum);
-}
+// Playback-gated Audio-Reactive AnalyserNode spectrum loop (keeps animating when muted!)
+spectrumController = createSpectrumController({
+  canvas: spectrum,
+  ctx: specCtx,
+  getPalette: activePalette,
+  getAnalyser: () => session.pcmPlayer.analyser,
+  isPlaying: () => session.pcmPlayer.isPlaying,
+  isMuted: () => session.isMuted,
+});
+document.addEventListener('visibilitychange', () =>
+  spectrumController?.onVisibilityChange(),
+);
 
 // ── 2. Lustrous UI Presentation ─────────────────────────────────────────────
 
 const THEME_STORAGE_KEY = 'livebridge.whiteboard-architect.theme';
 const initialTheme = readLustrousThemePreference(THEME_STORAGE_KEY, 'system');
 setLustrousTheme(initialTheme, { storageKey: THEME_STORAGE_KEY });
+refreshPalette();
 
 const themeToggle = $<LustrousSegmentedControl>('theme-toggle');
 themeToggle.options = [
@@ -512,15 +527,21 @@ themeToggle.addEventListener('lustrous-change', (ev) => {
   const pref = ((ev as LustrousChangeEvent).detail.value ??
     'system') as LustrousThemePreference;
   setLustrousTheme(pref, { storageKey: THEME_STORAGE_KEY });
+  refreshPalette();
   renderBoardAndSnapshot();
+  spectrumController?.onThemeChange();
 });
 
 window
   .matchMedia('(prefers-color-scheme: dark)')
-  .addEventListener('change', () => renderBoardAndSnapshot());
+  .addEventListener('change', () => {
+    refreshPalette();
+    renderBoardAndSnapshot();
+    spectrumController?.onThemeChange();
+  });
 
 renderBoardAndSnapshot();
-drawSpectrum();
+spectrumController.paintIdle();
 
 const statusBadge = $<LustrousBadge>('status');
 const warningBanner = $<LustrousBanner>('warning-banner');
@@ -585,6 +606,8 @@ session.addEventListener('change', () => {
   );
   const scroller = transcriptBox.scrollElement;
   if (scroller) scroller.scrollTop = scroller.scrollHeight;
+
+  spectrumController?.syncPlayback();
 });
 
 startBtn.addEventListener('click', () => {
