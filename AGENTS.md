@@ -20,6 +20,44 @@ Samples use [`@ghchinoy/lustrous-lit`](https://github.com/ghchinoy/lustrous-lit)
 4. **Sample-Sized Chrome Only:** Keep headers lightweight (title, framework badge, session status badge, Light/Dark/System theme toggle)—no multi-page routers, navigation sidebars, or app-shell ceremony.
 5. **Public Registry Invariant:** Committed `package.json` files must resolve both `@ghchinoy/livebridge` and `@ghchinoy/lustrous-lit` from public `npmjs.com` so `make install && make verify` passes on a clean clone.
 
+## §0 Coordinator Startup Checklist (`/swarm` + `bd`)
+
+Before spawning any worker:
+1. Run `swarm(action="models", all=true)` to verify exact model identifiers.
+2. Verify canonical Dolt server is running (check stdout for `Dolt server: running`; `bd dolt status` always exits `0`).
+3. Inspect `bd ready --json` (unsandboxed) and group leaf tasks into conflict-free waves with **strictly disjoint owned file paths**.
+4. Write `<appData>/brain/<conversation-id>/.system_generated/swarm/plan.json` and update it as waves shift.
+5. **Intentional Model Routing:** Pin core/leaf workers to **`gemini-helium`** (do **NOT** use `gemini-4-hydrogen`); use a stronger reasoning model for Coordinator, `verifier`, cross-module wiring, and complex UI tasks (`model:reasoning`).
+6. Keep final-wave authors parked (`waiting`) until `verifier` signs off, then merge, close finished tasks/epic, run `bd export -o .beads/issues.jsonl`, post a single `[done] <summary>` (no `@mention`), and kill finished workers.
+
+## Swarm + Beads (`bd`) Protocol
+
+When executing epics via `/swarm` with `bd`, all agents follow these rules:
+
+1. **Single Dolt Server Topology (Always Unsandboxed, `zsh`-Safe):**
+   - `.beads/dolt/` and `.beads/dolt-server.port` are gitignored and live **only** in the canonical repo root (`/Users/ghchinoy/projects/livebridge-examples`).
+   - Every agent MUST run `bd` **unsandboxed** (`BypassSandbox: true`) against the canonical root using a shell function (never `BD="..."`, which breaks word-splitting in `zsh`):
+     ```bash
+     export BEADS_ACTOR="swarm:<roster-name>"
+     export BEADS_DOLT_AUTO_START=false
+     export BEADS_DOLT_SERVER_PORT="$(cat /Users/ghchinoy/projects/livebridge-examples/.beads/dolt-server.port)"
+     bd_repo() { bd -C /Users/ghchinoy/projects/livebridge-examples "$@"; }
+     ```
+   - Never run bare `bd` inside a `share`/`branch` worktree, never start a second `dolt sql-server`, and never run `bd` inside a sandbox (sandboxed `EPERM` probes delete `.beads/dolt-server.pid`/`.port` and lock out sibling workers).
+2. **Task Lifecycle (Option A: Self-Closing Leaf Tasks + Verifier Gate):**
+   - **Author workers (`workspace: "share"`):** Claim before coding (`bd_repo update <id> --claim`). File discovered bugs under `<epic-id>` with `--deps "discovered-from:<id>"`. When local gates pass, commit cleanly (excluding `.beads/`), comment branch/SHA/commands, close your leaf task (`bd_repo close <id> --reason "..."`), and `@coordinator [done]` (include exact exported signatures & JSON field names for Wave 1 handoffs).
+   - **Prompt-timeout fallback:** If an unsandboxed `bd_repo` call times out waiting for approval, commit cleanly on your branch and post `@coordinator [done]` with the task ID and commit SHA so the Coordinator can close it under `BEADS_ACTOR="swarm:<roster-name>"`.
+   - **Verifier (`workspace: "inherit"`, `BEADS_ACTOR="swarm:verifier"`):** Runs full repo gates (`make verify`) plus an explicit **Go API ↔ Frontend UI Contract Check** and **AGENTS.md / Lustrous CSP Review** on the merged canonical tree. Files blocking P1 bugs (`--parent <epic-id> --deps "blocks:<epic-id>" -t bug -p 1`) and `@mentions` the responsible parked author, or comments sign-off on `<epic-id>` and `@coordinator`.
+   - **Coordinator (`workspace: "inherit"`):** Dispatches waves with strictly disjoint owned paths, merges branches, triggers `verifier`, and is the only agent that exports `.beads/` or closes parent epics.
+3. **Single-Writer Rule for `.beads/` (Coordinator-Only Export & Sync):**
+   - Workers MUST NOT modify, stage, or commit `.beads/` files, and MUST NOT run `bd sync` or `bd export`. Only the Coordinator exports `.beads/issues.jsonl` and syncs at wave/epic checkpoints.
+4. **Dual-Channel Etiquette:**
+   - Swarm board = real-time wakeup (`@coordinator`, `@verifier`, `@<worker>`); `bd` = durable ledger. Update both on every handoff.
+5. **Project Quality Gates:**
+   - Go authors (`samples/<name>`): `gofmt -s -l .`, `go vet .`, `golangci-lint run .`, `go test -race .`, `go build -o /dev/null .`.
+   - Frontend authors (`samples/<name>/frontend`): `npm run typecheck` (`tsc --noEmit`), `npm run build` (`vite build`).
+   - Verifier / Coordinator full gate (repo root): `make verify` (`lint` + `test` + `build-fe` + Go builds across all samples).
+
 This project uses **bd** (beads) for issue tracking. Run `bd prime` for full workflow context.
 
 > **Architecture in one line:** Issues live in a local Dolt database
@@ -145,3 +183,47 @@ bd prime                # Refresh Beads context
 
 **Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
 <!-- END BEADS CODEX SETUP -->
+
+
+<!-- headroom:rtk-instructions -->
+# RTK (Rust Token Killer) - Token-Optimized Commands
+
+When running shell commands, **always prefix with `rtk`**. This reduces context
+usage by 60-90% with zero behavior change. If rtk has no filter for a command,
+it passes through unchanged — so it is always safe to use.
+
+## Key Commands
+```bash
+# Git (59-80% savings)
+rtk git status          rtk git diff            rtk git log
+
+# Files & Search (60-75% savings)
+rtk ls <path>           rtk read <file>         rtk grep <pattern>
+rtk find <pattern>      rtk diff <file>
+
+# Test (90-99% savings) — shows failures only
+rtk pytest tests/       rtk cargo test          rtk test <cmd>
+
+# Build & Lint (80-90% savings) — shows errors only
+rtk tsc                 rtk lint                rtk cargo build
+rtk prettier --check    rtk mypy                rtk ruff check
+
+# Analysis (70-90% savings)
+rtk err <cmd>           rtk log <file>          rtk json <file>
+rtk summary <cmd>       rtk deps                rtk env
+
+# GitHub (26-87% savings)
+rtk gh pr view <n>      rtk gh run list         rtk gh issue list
+
+# Infrastructure (85% savings)
+rtk docker ps           rtk kubectl get         rtk docker logs <c>
+
+# Package managers (70-90% savings)
+rtk pip list            rtk pnpm install        rtk npm run <script>
+```
+
+## Rules
+- In command chains, prefix each segment: `rtk git add . && rtk git commit -m "msg"`
+- For debugging, use raw command without rtk prefix
+- `rtk proxy <cmd>` runs command without filtering but tracks usage
+<!-- /headroom:rtk-instructions -->
