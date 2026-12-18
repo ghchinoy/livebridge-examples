@@ -28,6 +28,7 @@ const FRONTENDS = [
   'samples/whiteboard-architect/frontend',
   'samples/bilingual-coach/frontend',
   'samples/antigravity-voice-desk/frontend',
+  'samples/tone-director/frontend',
 ];
 
 const mode = process.argv[2];

@@ -2,7 +2,7 @@
 
 [![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://github.com/ghchinoy/livebridge)
 [![npm @ghchinoy/livebridge](https://img.shields.io/npm/v/@ghchinoy/livebridge?logo=npm&color=CB3837)](https://www.npmjs.com/package/@ghchinoy/livebridge)
-[![livebridge v0.1.4](https://img.shields.io/badge/livebridge-v0.1.4-3178C6)](https://github.com/ghchinoy/livebridge/releases/tag/v0.1.4)
+[![livebridge v0.6.0](https://img.shields.io/badge/livebridge-v0.6.0-3178C6)](https://github.com/ghchinoy/livebridge/releases/tag/v0.6.0)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 Multi-framework external showcase and release-canary applications built on [`github.com/ghchinoy/livebridge`](https://github.com/ghchinoy/livebridge) and [`@ghchinoy/livebridge`](https://www.npmjs.com/package/@ghchinoy/livebridge) across **Lit 3**, **Vanilla TypeScript**, **React 19**, **Zero-Node Go**, and **[Gemini Managed Agents](https://aistudio.google.com/docs/managed-agents-quickstart)**—consuming the published packages directly from `proxy.golang.org` and `npmjs.com` with zero `go.work` or `replace` directives.
@@ -73,13 +73,14 @@ Use `./run.sh` to start any sample's Go backend and Vite dev server together wit
 ./run.sh bilingual-coach         # -> http://localhost:5183 (React 19 + Roleplay & VAD)
 ./run.sh pocket-briefing         # -> http://localhost:8094 (Zero-Node Go + Inbox AlertBus)
 ./run.sh antigravity-voice-desk  # -> http://localhost:5185 (Gemini 3.8 Live + Managed Agents)
+./run.sh tone-director           # -> http://localhost:5186 (Lit 3 + Duplex WebRTC + Decisions 2)
 ```
 
 ---
 
 ## Sample Catalog
 
-Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/livebridge v0.1.4` from `proxy.golang.org` and `package.json` importing `@ghchinoy/livebridge@^0.1.4` from npm (paired with [`@ghchinoy/lustrous-lit`](https://github.com/ghchinoy/lustrous-lit) for consistent WCAG 2.1 AA light/dark/system UI across the Vite frontends, and matching `@layer lustrous` CSS tokens in the zero-Node Go sample):
+Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/livebridge v0.6.0` from `proxy.golang.org` and `package.json` importing `@ghchinoy/livebridge@^0.6.0` from npm (paired with [`@ghchinoy/lustrous-lit`](https://github.com/ghchinoy/lustrous-lit) for consistent WCAG 2.1 AA light/dark/system UI across the Vite frontends, and matching `@layer lustrous` CSS tokens in the zero-Node Go sample):
 
 | Sample | URL / Ports | Frontend Stack | Key `livebridge` Capabilities Proven |
 | :--- | :--- | :--- | :--- |
@@ -88,6 +89,7 @@ Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/live
 | **[`bilingual-coach`](samples/bilingual-coach/)** | `:5183` (Go `:8093`) | **React 19** (`@ghchinoy/livebridge` + `useLiveSession`) | Idiomatic React 19 `EventTarget` hook, dynamic `LanguageCode` (`es-US`, `ja-JP`, `en-US`), `AdaptationPhrases`, tunable VAD `SilenceDurationMs` slider, `FuncRegistry` (`score_turn`). |
 | **[`pocket-briefing`](samples/pocket-briefing/)** | `:8094` | **Zero-Node Go** (`livebridge/browser`) | Single Go binary (`//go:embed`), `./inbox/` `.md`/`.txt` watcher + `POST /api/memo`, `AlertBus` + `FormatUntrustedAlert` + `ChimeSynth`, `FuncRegistry` (`save_action_item`). |
 | **[`antigravity-voice-desk`](samples/antigravity-voice-desk/)** | `:5185` (Go `:8096`) | **Lit 3 + [Managed Agents](https://aistudio.google.com/docs/managed-agents-quickstart)** | Stateless voice/avatar edge (`gemini-3.8-live`) delegating Python/Bash/chart work to an isolated `antigravity-preview-09-2026` Linux VM via async SSE (`google.golang.org/genai/interactions`), `AlertBus` chimes, `Interactions.Cancel`, and `/environments/{id}/files` PNG visual inspection. |
+| **[`tone-director`](samples/tone-director/)** | `:5186` (Go `:8097`) | **Lit 3 + Duplex WebRTC + Decisions 2** | `interactions.NewWebRTCHandler` (`EnableVisualHUD: true`), `LiveSessionController` (`transport: 'webrtc'`), `VisualHudChannel` silent 640×360 cue cards, Gemini Decisions 2 REST evaluation (`POST /v1beta/decisions`) with hysteresis smoothing, `FuncRegistry` (`get_listener_state`), 5-arm experiment controls, 4-stage synthetic fixture deck, post-hoc tone scoring, and frame-free JSONL/CSV telemetry export. |
 
 ### Zero-Trust Voice Edge + Managed Agents Sandbox (`antigravity-voice-desk`)
 
@@ -100,11 +102,11 @@ Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/live
 
 ## Switching `@ghchinoy/livebridge` Source (`npm` / `local` / `tarball`)
 
-By default, all frontends install `@ghchinoy/livebridge` from the public npm registry (`^0.1.4`). When developing unreleased changes in a sibling `../livebridge` checkout, [`scripts/switch-ts-source.mjs`](scripts/switch-ts-source.mjs) switches all Vite frontends in one command:
+By default, all frontends install `@ghchinoy/livebridge` from the public npm registry (`^0.6.0`). When developing unreleased changes in a sibling `../livebridge` checkout, [`scripts/switch-ts-source.mjs`](scripts/switch-ts-source.mjs) switches all Vite frontends in one command:
 
 ```bash
-# 1. Public npm registry (^0.1.4) — default for external consumers & CI
-make use-npm VERSION=0.1.4
+# 1. Public npm registry (^0.6.0) — default for external consumers & CI
+make use-npm VERSION=0.6.0
 
 # 2. Local sibling checkout (file:../../../../livebridge) — fast local iteration
 make use-local
@@ -120,7 +122,7 @@ make verify
 
 ```bash
 make lint      # gofmt -s, go vet, golangci-lint, and tsc --noEmit across all samples
-make test      # Go -race unit & WebSocket integration tests across all 4 samples
+make test      # Go -race unit & WebSocket integration tests across all 6 samples
 make build-fe  # Production Vite builds across Lit 3, Vanilla TS, and React 19
 make verify    # Full lint + test + Go binary builds + Vite production builds
 ```
@@ -131,7 +133,7 @@ make verify    # Full lint + test + Go binary builds + Vite production builds
 
 - **`GOOGLE_CLOUD_PROJECT` vs `GEMINI_API_KEY`:** Talking video avatars (`ModeAvatar` in `visual-concierge` and `bilingual-coach` avatar mode) require Vertex AI (`GOOGLE_CLOUD_PROJECT` in `us-central1`, `gemini-3.8-live`). Audio-only mode (`ModeAudio`) works with either `GOOGLE_CLOUD_PROJECT` or `GEMINI_API_KEY` (including `GEMINI_LIVE_MODEL=gemini-4-live` over `v1beta` via `livebridge v0.1.5+`; set `GOOGLE_GENAI_USE_VERTEXAI=false` if `GOOGLE_CLOUD_PROJECT` is also exported).
 - **Custom avatar `1007` rejections:** `visual-concierge` automatically crops uploaded photos via `prepareAvatarImage` (`704x1280` or `1280x704`). Note that `CustomizedAvatar` also requires your GCP project to be allowlisted for custom avatars; the 11 built-in `PRESET_AVATARS` (`Kira`, `Ingrid`, `Jay`, `Paul`, `Vera`, `Sam`, `Ben`, `Kai`, `Leo`, `Carmen`, `Piper`) work without custom-avatar allowlisting.
-- **Port already in use:** Override `PORT=8099` when starting a Go backend manually if `:8091`–`:8094` is occupied.
+- **Port already in use:** Override `PORT=8099` when starting a Go backend manually if `:8091`–`:8097` is occupied.
 
 ---
 

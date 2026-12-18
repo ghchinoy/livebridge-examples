@@ -22,17 +22,18 @@ DOT_SOURCES := $(wildcard docs/assets/*.dot)
 
 SAMPLES_GO := samples/visual-concierge samples/whiteboard-architect \
 	samples/bilingual-coach samples/pocket-briefing \
-	samples/antigravity-voice-desk
+	samples/antigravity-voice-desk samples/tone-director
 SAMPLES_FE := samples/visual-concierge/frontend \
 	samples/whiteboard-architect/frontend \
 	samples/bilingual-coach/frontend \
-	samples/antigravity-voice-desk/frontend
+	samples/antigravity-voice-desk/frontend \
+	samples/tone-director/frontend
 
 help:
 	@echo "livebridge-examples — Makefile Commands"
 	@echo "---------------------------------------"
 	@echo "Run Interactively:"
-	@echo "  ./run.sh --list             - List all 4 external samples, stacks & ports"
+	@echo "  ./run.sh --list             - List all 6 external samples, stacks & ports"
 	@echo "  ./run.sh <sample>           - Launch Go backend + Vite frontend together"
 	@echo ""
 	@echo "TypeScript Package Source Switcher:"
@@ -43,7 +44,7 @@ help:
 	@echo "Quality Gates:"
 	@echo "  make install                - Install npm dependencies in all Vite frontends"
 	@echo "  make lint                   - gofmt -s, go vet, golangci-lint, tsc --noEmit"
-	@echo "  make test                   - Go race tests across all 4 samples"
+	@echo "  make test                   - Go race tests across all 6 samples"
 	@echo "  make build-fe               - Production Vite builds across Lit, Vanilla & React"
 	@echo "  make verify                 - Full lint + test + Go builds + Vite builds"
 

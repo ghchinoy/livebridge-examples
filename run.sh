@@ -58,6 +58,11 @@ Available livebridge external samples:
      Stateless voice/avatar edge delegating code execution & chart plotting to
      an isolated Gemini Managed Agents (Antigravity) Linux sandbox via AlertBus.
 
+  6. tone-director           [Lit 3 + WebRTC]    http://localhost:5186 (Go :8097)
+     Full-duplex WebRTC voice companion paired with Gemini Decisions 2
+     expression gating, hysteresis smoothing, silent VisualHudChannel cue cards,
+     5-arm experiment controls, synthetic fixture deck & JSONL/CSV telemetry.
+
 Usage:
   ./run.sh <sample-name>
 EOF
@@ -85,6 +90,7 @@ default_go_port() {
     bilingual-coach)        echo "8093" ;;
     pocket-briefing)        echo "8094" ;;
     antigravity-voice-desk) echo "8096" ;;
+    tone-director)          echo "8097" ;;
     *)                      echo "" ;;
   esac
 }
@@ -117,6 +123,10 @@ fi
 
 if [[ "${SAMPLE}" == "antigravity-voice-desk" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE_API_KEY:-}" ]]; then
   warn "GEMINI_API_KEY is not set; Antigravity Managed Agents and chart downloads require GEMINI_API_KEY (GOOGLE_CLOUD_PROJECT only covers the voice/avatar edge)."
+fi
+
+if [[ "${SAMPLE}" == "tone-director" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE_API_KEY:-}" ]]; then
+  warn "GEMINI_API_KEY is not set; Tone Director requires GEMINI_API_KEY (or GOOGLE_API_KEY) for both Live Interactions WebRTC and Gemini Decisions 2 API calls."
 fi
 
 PIDS=()
