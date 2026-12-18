@@ -1,0 +1,23 @@
+{
+  "name": "tone-director-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ghchinoy/livebridge": "^0.6.0",
+    "@ghchinoy/lustrous-lit": "^0.3.0",
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.2",
+    "vite": "^8.3.5"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  }
+}
