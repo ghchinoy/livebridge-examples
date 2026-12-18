@@ -22,6 +22,7 @@ export default defineConfig({
     port: 5185,
     proxy: {
       '/ws': { target: 'ws://localhost:8096', ws: true },
+      '/api': { target: 'http://localhost:8096' },
     },
   },
 });

@@ -91,7 +91,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
   private selectedMode: LiveSessionMode = 'audio';
   private selectedAvatar = 'Kira';
   private environmentId = '';
-  private artifactDataUrl = '';
+  private artifactUrl = '';
   private artifactPath = '';
   private steps: StepLog[] = [];
   private nextStepId = 0;
@@ -99,7 +99,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
   private async startSession(): Promise<void> {
     this.live.session.lastWarning = '';
     this.steps = [];
-    this.artifactDataUrl = '';
+    this.artifactUrl = '';
     const videoEl = this.renderRoot.querySelector<HTMLVideoElement>('#avatar');
 
     await this.live.connect({
@@ -128,16 +128,21 @@ export class AntigravityVoiceDesk extends LustrousElement {
             ...this.steps,
           ].slice(0, MAX_STEPS);
           this.requestUpdate();
-        } else if (
-          msg.type === 'sandbox_artifact' &&
-          typeof msg.dataUrl === 'string'
-        ) {
-          this.artifactDataUrl = msg.dataUrl;
-          this.artifactPath = String(msg.path ?? '');
-          if (typeof msg.environmentId === 'string' && msg.environmentId) {
-            this.environmentId = msg.environmentId;
+        } else if (msg.type === 'sandbox_artifact') {
+          const src =
+            typeof msg.url === 'string' && msg.url
+              ? msg.url
+              : typeof msg.dataUrl === 'string'
+                ? msg.dataUrl
+                : '';
+          if (src) {
+            this.artifactUrl = src;
+            this.artifactPath = String(msg.path ?? '');
+            if (typeof msg.environmentId === 'string' && msg.environmentId) {
+              this.environmentId = msg.environmentId;
+            }
+            this.requestUpdate();
           }
-          this.requestUpdate();
         }
       },
     });
@@ -471,7 +476,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
               Sandbox Trace &amp; Artifacts
             </lustrous-text>
 
-            ${this.artifactDataUrl
+            ${this.artifactUrl
               ? html`
                   <lustrous-flex direction="column" gap="xs">
                     <lustrous-text variant="caption" muted>
@@ -479,7 +484,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                       inspect)
                     </lustrous-text>
                     <lustrous-photo-lightbox
-                      src=${this.artifactDataUrl}
+                      src=${this.artifactUrl}
                       heading=${this.artifactPath || 'Sandbox chart'}
                     >
                       <lustrous-pressable
@@ -490,7 +495,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                         border-radius="m"
                       >
                         <lustrous-image
-                          src=${this.artifactDataUrl}
+                          src=${this.artifactUrl}
                           alt="Sandbox generated chart"
                           object-fit="contain"
                           border-radius="s"
