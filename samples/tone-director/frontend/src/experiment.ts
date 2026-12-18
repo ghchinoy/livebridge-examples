@@ -67,12 +67,12 @@ export interface TransitionPayload {
 export interface ExpressionResponse {
   latencyMs: number;
   inputTokens: number;
-  faceVisible: boolean;
+  faceVisible: number;
   expression: ExpressionLabel;
   expressionConfidence: number;
   probabilities: Record<string, number>;
   engagement: number;
-  needsPaceSlowdown: boolean;
+  needsPaceSlowdown: number;
   transition: TransitionPayload;
 }
 
@@ -86,7 +86,7 @@ export interface ToneScoreResponse {
   inputTokens: number;
   toneAlignmentScore: number;
   toneAlignmentConfidence: number;
-  leakedStageDirection: boolean;
+  leakedStageDirection: number;
   probabilities: Record<string, number>;
 }
 
@@ -114,11 +114,11 @@ export interface DecisionSamplePayload {
   stageId?: string;
   latencyMs: number;
   inputTokens: number;
-  faceVisible: boolean;
+  faceVisible: number;
   expression: ExpressionLabel;
   expressionConfidence: number;
   engagement: number;
-  needsPaceSlowdown: boolean;
+  needsPaceSlowdown: number;
   activeState: ExpressionLabel | '';
   changed: boolean;
   shouldEmitHud: boolean;
@@ -172,7 +172,7 @@ export interface ToneScorePayload {
   inputTokens: number;
   toneAlignmentScore: number;
   toneAlignmentConfidence: number;
-  leakedStageDirection: boolean;
+  leakedStageDirection: number;
 }
 
 export interface TelemetrySummary {
