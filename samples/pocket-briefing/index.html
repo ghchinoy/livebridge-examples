@@ -158,7 +158,7 @@
       .btn.accent { background: var(--lustrous-color-accent); color: var(--lustrous-color-on-accent); border-color: transparent; }
       .btn.outline { background: transparent; border-color: var(--lustrous-color-outline); }
       .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      .btn:focus-visible, input:focus-visible { outline: 2px solid var(--lustrous-color-accent); outline-offset: 2px; }
+      .btn:focus-visible, input:focus-visible, #transcript:focus-visible { outline: 2px solid var(--lustrous-color-accent); outline-offset: 2px; }
       .banner {
         padding: 10px 14px; border-radius: 12px; font-size: 13px; font-weight: 500;
         background: var(--lustrous-color-warning-container); color: var(--lustrous-color-on-warning-container);
@@ -176,6 +176,13 @@
         color: var(--lustrous-color-code-text); border: 1px solid var(--lustrous-color-outline-variant);
         font-family: ui-monospace, monospace; font-size: 12.5px;
       }
+      .turn-speaker {
+        font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+        margin-bottom: 3px; color: var(--lustrous-color-on-surface-variant);
+        font-family: ui-sans-serif, system-ui, sans-serif;
+      }
+      .turn.user .turn-speaker { color: var(--lustrous-color-on-primary-container); }
+      .turn.tool .turn-speaker { color: #fbbf24; }
       input[type="text"], #prompt-input {
         flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 10px;
         border: 1px solid var(--lustrous-color-outline); background: var(--lustrous-color-surface);
@@ -214,7 +221,7 @@
             <button id="end" class="btn outline" disabled>End</button>
           </div>
           <div id="alert-banner" class="banner" hidden></div>
-          <div id="transcript" aria-live="polite"></div>
+          <div id="transcript" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Conversation transcript" tabindex="0"></div>
           <form id="prompt-form" class="row">
             <input id="prompt-input" placeholder="e.g. Save an action item to review canary latency with SRE" />
             <button type="submit" id="send" class="btn accent" disabled>Send</button>
@@ -231,7 +238,7 @@
 
     <script type="module">
       // ── 1. Livebridge Zero-Node Browser Client & AlertBus Wiring ──────────
-      import { LiveSession } from '/livebridge.js';
+      import { LiveSession, syncTranscriptLog } from '/livebridge.js';
 
       const el = (id) => document.getElementById(id);
       const session = new LiveSession({ mode: 'audio', chimePreset: 'soft' });
@@ -267,16 +274,7 @@
         el('end').disabled = !active;
         el('send').disabled = !active;
 
-        const pane = el('transcript');
-        pane.replaceChildren(
-          ...session.transcript.map((t) => {
-            const div = document.createElement('div');
-            div.className = `turn ${t.type}`;
-            div.textContent = t.text;
-            return div;
-          }),
-        );
-        pane.scrollTop = pane.scrollHeight;
+        syncTranscriptLog(el('transcript'), session.transcript);
       });
 
       el('start').onclick = () =>

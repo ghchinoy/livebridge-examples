@@ -17,6 +17,7 @@ import {
   WebmcpCallEvent,
   WebmcpToolError,
   WebmcpToolHost,
+  syncTranscriptLog,
 } from '@ghchinoy/livebridge';
 import '@ghchinoy/lustrous-lit/fonts.css';
 import '@ghchinoy/lustrous-lit/theme.css';
@@ -581,8 +582,10 @@ session.addEventListener('change', () => {
   sendBtn.disabled = !active;
   promptInput.disabled = !active;
 
-  transcriptList.replaceChildren(
-    ...session.transcript.map((t) => {
+  syncTranscriptLog(transcriptList, session.transcript, {
+    focusable: false,
+    scrollContainer: transcriptBox.scrollElement,
+    renderItem: (t, ctx) => {
       const box = document.createElement('lustrous-box');
       box.className = `turn ${t.type}`;
       box.setAttribute('padding', 's');
@@ -597,15 +600,18 @@ session.addEventListener('change', () => {
             : 'surface-container',
       );
       if (t.type === 'tool') box.setAttribute('border', '');
+      const speaker = document.createElement('lustrous-text');
+      speaker.className = 'turn-speaker';
+      speaker.setAttribute('variant', 'body-small');
+      speaker.setAttribute('muted', '');
+      speaker.textContent = ctx.speakerLabel;
       const text = document.createElement('lustrous-text');
       text.setAttribute('variant', t.type === 'tool' ? 'code' : 'body-medium');
-      text.textContent = t.text;
-      box.append(text);
-      return box;
-    }),
-  );
-  const scroller = transcriptBox.scrollElement;
-  if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      text.textContent = ctx.text;
+      box.append(speaker, text);
+      return { element: box, textElement: text };
+    },
+  });
 
   spectrumController?.syncPlayback();
 });

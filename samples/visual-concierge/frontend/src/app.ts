@@ -15,6 +15,7 @@
 import {
   PRESET_AVATARS,
   defaultVoiceForAvatar,
+  getSpeakerLabel,
   prepareAvatarImage,
   type LiveSessionMode,
 } from '@ghchinoy/livebridge';
@@ -392,7 +393,9 @@ export class VisualConciergeApp extends LustrousElement {
               border
               border-radius="l"
               padding="m"
+              role="log"
               aria-live="polite"
+              aria-relevant="additions text"
             >
               <lustrous-flex direction="column" gap="s">
                 ${this.live.transcript.length === 0
@@ -415,6 +418,13 @@ export class VisualConciergeApp extends LustrousElement {
                               : 'surface-container'}
                           ?border=${t.type === 'tool'}
                         >
+                          <lustrous-text
+                            class="turn-speaker"
+                            variant="body-small"
+                            muted
+                          >
+                            ${getSpeakerLabel(t.type)}
+                          </lustrous-text>
                           <lustrous-text
                             variant=${t.type === 'tool' ? 'code' : 'body-medium'}
                           >
@@ -549,6 +559,13 @@ export class VisualConciergeApp extends LustrousElement {
       .turn.tool {
         max-width: 100%;
         align-self: stretch;
+      }
+      .turn-speaker {
+        display: block;
+        margin-bottom: 2px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        font-weight: 700;
       }
       .step-done {
         text-decoration: line-through;

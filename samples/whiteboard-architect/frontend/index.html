@@ -61,6 +61,13 @@
         max-width: 100%;
         align-self: stretch;
       }
+      .turn-speaker {
+        display: block;
+        margin-bottom: 2px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        font-weight: 700;
+      }
     </style>
   </head>
   <body>
@@ -154,9 +161,16 @@
             border
             border-radius="l"
             padding="m"
-            aria-live="polite"
           >
-            <lustrous-flex id="transcript" direction="column" gap="s"></lustrous-flex>
+            <lustrous-flex
+              id="transcript"
+              direction="column"
+              gap="s"
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions text"
+              aria-label="Conversation transcript"
+            ></lustrous-flex>
           </lustrous-scrollable-box>
           <lustrous-flex gap="s" align="center">
             <lustrous-flex-item grow="1" min-width="0">
