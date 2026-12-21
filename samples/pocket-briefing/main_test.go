@@ -20,7 +20,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +35,41 @@ import (
 	"github.com/ghchinoy/livebridge"
 	"github.com/ghchinoy/livebridge/auth"
 )
+
+func bootstrapClient(t *testing.T, srv *httptest.Server, boot *auth.LoopbackBootstrap) (*http.Client, http.Header) {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("cookiejar.New failed: %v", err)
+	}
+	client := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Get(boot.BootstrapURL(srv.URL))
+	if err != nil {
+		t.Fatalf("GET bootstrap URL failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("bootstrap redemption status = %d, want %d", resp.StatusCode, http.StatusSeeOther)
+	}
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("url.Parse(%q) failed: %v", srv.URL, err)
+	}
+	var cookiePairs []string
+	for _, c := range jar.Cookies(u) {
+		cookiePairs = append(cookiePairs, c.Name+"="+c.Value)
+	}
+	if len(cookiePairs) == 0 {
+		t.Fatal("expected bootstrap redemption to set a session cookie")
+	}
+	wsHeaders := http.Header{"Cookie": []string{strings.Join(cookiePairs, "; ")}}
+	return client, wsHeaders
+}
 
 func TestPocketBriefing_InboxScanMemoAlertAndActionItem(t *testing.T) {
 	sess := &briefingFakeSession{recvCh: make(chan *genai.LiveServerMessage, 8), done: make(chan struct{})}
@@ -48,22 +85,27 @@ func TestPocketBriefing_InboxScanMemoAlertAndActionItem(t *testing.T) {
 	}
 	scanInboxOnce(inbox, seen, true, alerts)
 
-	srv := httptest.NewServer(newBriefingMux(briefingFakeConnector{s: sess}, alerts, store, livebridge.DefaultModel))
+	boot := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
+	srv := httptest.NewServer(newBriefingHandler(briefingFakeConnector{s: sess}, alerts, store, livebridge.DefaultModel, briefingOptions{
+		bootstrap: boot,
+	}))
 	defer srv.Close()
 
-	// Verify embedded /livebridge.js is served.
-	jsResp, err := http.Get(srv.URL + "/livebridge.js")
+	client, wsHeaders := bootstrapClient(t, srv, boot)
+
+	// Verify embedded /livebridge.js is served to authenticated session.
+	jsResp, err := client.Get(srv.URL + "/livebridge.js")
 	if err != nil {
 		t.Fatalf("http.Get(/livebridge.js) failed: %v", err)
 	}
 	_ = jsResp.Body.Close()
 	if jsResp.StatusCode != http.StatusOK {
-		t.Errorf("newBriefingMux(GET /livebridge.js) status = %d, want %d", jsResp.StatusCode, http.StatusOK)
+		t.Errorf("newBriefingHandler(GET /livebridge.js) status = %d, want %d", jsResp.StatusCode, http.StatusOK)
 	}
 
 	// Connect WebSocket -> SetupComplete flushes queued inbox file alert.
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/live"
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, wsHeaders)
 	if err != nil {
 		t.Fatalf("websocket.Dial(%q) failed: %v", wsURL, err)
 	}
@@ -72,14 +114,14 @@ func TestPocketBriefing_InboxScanMemoAlertAndActionItem(t *testing.T) {
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var info map[string]any
 	if err := conn.ReadJSON(&info); err != nil || info["type"] != "session_info" {
-		t.Fatalf("newBriefingMux(/ws/live) first frame = %+v (err=%v), want session_info", info, err)
+		t.Fatalf("newBriefingHandler(/ws/live) first frame = %+v (err=%v), want session_info", info, err)
 	}
 
 	sess.recvCh <- &genai.LiveServerMessage{SetupComplete: &genai.LiveServerSetupComplete{}}
 
 	var alertMsg map[string]any
 	if err := conn.ReadJSON(&alertMsg); err != nil || alertMsg["summary"] != "deploy.md" {
-		t.Fatalf("newBriefingMux(inbox backlog) frame = %+v (err=%v), want summary=\"deploy.md\"", alertMsg, err)
+		t.Fatalf("newBriefingHandler(inbox backlog) frame = %+v (err=%v), want summary=\"deploy.md\"", alertMsg, err)
 	}
 
 	// Trigger save_action_item tool and verify GET /api/actions reflects it.
@@ -95,21 +137,21 @@ func TestPocketBriefing_InboxScanMemoAlertAndActionItem(t *testing.T) {
 
 	var toolMsg map[string]any
 	if err := conn.ReadJSON(&toolMsg); err != nil || toolMsg["type"] != "tool_call" {
-		t.Fatalf("newBriefingMux(save_action_item) frame = %+v (err=%v), want tool_call", toolMsg, err)
+		t.Fatalf("newBriefingHandler(save_action_item) frame = %+v (err=%v), want tool_call", toolMsg, err)
 	}
 
-	// Also verify POST /api/memo endpoint.
+	// Also verify POST /api/memo succeeds with authenticated session cookie.
 	memoBody, _ := json.Marshal(memoPayload{From: "ops", Subject: "All clear", Body: "Done"})
-	memoResp, err := http.Post(srv.URL+"/api/memo", "application/json", bytes.NewReader(memoBody))
+	memoResp, err := client.Post(srv.URL+"/api/memo", "application/json", bytes.NewReader(memoBody))
 	if err != nil {
 		t.Fatalf("http.Post(/api/memo) failed: %v", err)
 	}
 	_ = memoResp.Body.Close()
 	if memoResp.StatusCode != http.StatusOK {
-		t.Errorf("newBriefingMux(POST /api/memo) status = %d, want %d", memoResp.StatusCode, http.StatusOK)
+		t.Errorf("newBriefingHandler(POST /api/memo) status = %d, want %d", memoResp.StatusCode, http.StatusOK)
 	}
 
-	actionsResp, err := http.Get(srv.URL + "/api/actions")
+	actionsResp, err := client.Get(srv.URL + "/api/actions")
 	if err != nil {
 		t.Fatalf("http.Get(/api/actions) failed: %v", err)
 	}
@@ -117,7 +159,7 @@ func TestPocketBriefing_InboxScanMemoAlertAndActionItem(t *testing.T) {
 	_ = json.NewDecoder(actionsResp.Body).Decode(&actions)
 	_ = actionsResp.Body.Close()
 	if len(actions) != 1 || actions[0].Task != "Promote canary to 100%" {
-		t.Errorf("newBriefingMux(GET /api/actions) = %+v, want [Promote canary to 100%%]", actions)
+		t.Errorf("newBriefingHandler(GET /api/actions) = %+v, want [Promote canary to 100%%]", actions)
 	}
 }
 
@@ -163,9 +205,11 @@ func TestPocketBriefing_AuthLoopbackHostGuardAndScopedSessionCap(t *testing.T) {
 	sess := &briefingFakeSession{recvCh: make(chan *genai.LiveServerMessage, 4), done: make(chan struct{})}
 	alerts := livebridge.NewAlertBus(8)
 	store := &actionStore{}
+	boot := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
 
 	srv := httptest.NewServer(newBriefingHandler(briefingFakeConnector{s: sess}, alerts, store, livebridge.DefaultModel, briefingOptions{
 		sessionCap: auth.NewSessionCap(1),
+		bootstrap:  boot,
 	}))
 	defer srv.Close()
 
@@ -184,9 +228,21 @@ func TestPocketBriefing_AuthLoopbackHostGuardAndScopedSessionCap(t *testing.T) {
 		t.Fatalf("foreign Host status = %d, want %d", resp.StatusCode, http.StatusMisdirectedRequest)
 	}
 
-	// Open 1 WebSocket session to saturate SessionCap(1).
+	client, wsHeaders := bootstrapClient(t, srv, boot)
+
+	// Replaying the single-use bootstrap URL must fail with 401 Unauthorized.
+	replayResp, err := http.Get(boot.BootstrapURL(srv.URL))
+	if err != nil {
+		t.Fatalf("replay GET bootstrap URL failed: %v", err)
+	}
+	_ = replayResp.Body.Close()
+	if replayResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bootstrap replay status = %d, want %d", replayResp.StatusCode, http.StatusUnauthorized)
+	}
+
+	// Open 1 authenticated WebSocket session to saturate SessionCap(1).
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/live"
-	conn1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	conn1, _, err := websocket.DefaultDialer.Dial(wsURL, wsHeaders)
 	if err != nil {
 		t.Fatalf("first websocket.Dial failed: %v", err)
 	}
@@ -198,8 +254,8 @@ func TestPocketBriefing_AuthLoopbackHostGuardAndScopedSessionCap(t *testing.T) {
 		t.Fatalf("read session_info: %v", err)
 	}
 
-	// Second concurrent WebSocket upgrade must be rejected with 503 Service Unavailable.
-	_, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	// Second concurrent authenticated WebSocket upgrade must be rejected with 503 Service Unavailable.
+	_, wsResp, err := websocket.DefaultDialer.Dial(wsURL, wsHeaders)
 	if err == nil {
 		t.Fatal("expected second concurrent WebSocket dial to fail under SessionCap(1)")
 	}
@@ -211,9 +267,9 @@ func TestPocketBriefing_AuthLoopbackHostGuardAndScopedSessionCap(t *testing.T) {
 		t.Fatalf("second WS status = %d, want %d", status, http.StatusServiceUnavailable)
 	}
 
-	// Static and HTTP API routes must NOT consume SessionCap slots while WS is saturated.
+	// Authenticated static and HTTP API routes must NOT consume SessionCap slots while WS is saturated.
 	for _, path := range []string{"/", "/livebridge.js", "/api/actions"} {
-		r, err := http.Get(srv.URL + path)
+		r, err := client.Get(srv.URL + path)
 		if err != nil {
 			t.Fatalf("GET %s failed: %v", path, err)
 		}
@@ -222,20 +278,158 @@ func TestPocketBriefing_AuthLoopbackHostGuardAndScopedSessionCap(t *testing.T) {
 			t.Errorf("GET %s while WS cap saturated = %d, want 200", path, r.StatusCode)
 		}
 	}
+}
 
-	// Optional LoopbackBootstrap requires bootstrap redemption before serving routes.
-	boot := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
-	bootSrv := httptest.NewServer(newBriefingHandler(briefingFakeConnector{s: sess}, alerts, store, livebridge.DefaultModel, briefingOptions{
-		bootstrap: boot,
-	}))
-	defer bootSrv.Close()
+func TestPocketBriefing_DefaultUnauthenticatedRejected(t *testing.T) {
+	t.Setenv(envMemoWebhookSecret, "")
 
-	unauthResp, err := http.Get(bootSrv.URL + "/")
-	if err != nil {
-		t.Fatalf("GET / without bootstrap failed: %v", err)
+	sess := &briefingFakeSession{recvCh: make(chan *genai.LiveServerMessage, 4), done: make(chan struct{})}
+	alerts := livebridge.NewAlertBus(8)
+	store := &actionStore{}
+
+	srv := httptest.NewServer(newBriefingMux(briefingFakeConnector{s: sess}, alerts, store, livebridge.DefaultModel))
+	defer srv.Close()
+
+	for _, path := range []string{"/", "/livebridge.js", "/api/actions"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("unauthenticated GET %s status = %d, want %d", path, resp.StatusCode, http.StatusUnauthorized)
+		}
 	}
-	_ = unauthResp.Body.Close()
-	if unauthResp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("GET / without bootstrap = %d, want 401", unauthResp.StatusCode)
+
+	memoBody, _ := json.Marshal(memoPayload{From: "inert-probe", Subject: "probe-subject", Body: "inert-marker-memo"})
+	memoResp, err := http.Post(srv.URL+"/api/memo", "application/json", bytes.NewReader(memoBody))
+	if err != nil {
+		t.Fatalf("POST /api/memo failed: %v", err)
+	}
+	_ = memoResp.Body.Close()
+	if memoResp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("unauthenticated POST /api/memo status = %d, want %d", memoResp.StatusCode, http.StatusUnauthorized)
+	}
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/live"
+	_, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err == nil {
+		t.Fatal("expected unauthenticated WebSocket dial to fail")
+	}
+	if wsResp == nil || wsResp.StatusCode != http.StatusUnauthorized {
+		status := 0
+		if wsResp != nil {
+			status = wsResp.StatusCode
+		}
+		t.Fatalf("unauthenticated GET /ws/live status = %d, want %d", status, http.StatusUnauthorized)
+	}
+}
+
+func TestPocketBriefing_MemoWebhookAuth(t *testing.T) {
+	const secret = "test-webhook-secret-42"
+	memoBody, _ := json.Marshal(memoPayload{From: "ci-bot", Subject: "Deploy done", Body: "All green"})
+
+	t.Run("fails closed when MEMO_WEBHOOK_SECRET is unset", func(t *testing.T) {
+		t.Setenv(envMemoWebhookSecret, "")
+		alerts := livebridge.NewAlertBus(4)
+		srv := httptest.NewServer(newBriefingMux(briefingFakeConnector{}, alerts, &actionStore{}, livebridge.DefaultModel))
+		defer srv.Close()
+
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/memo", bytes.NewReader(memoBody))
+		if err != nil {
+			t.Fatalf("http.NewRequest failed: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(memoWebhookHeader, secret)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /api/memo failed: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("POST /api/memo with unset secret status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
+		}
+	})
+
+	t.Run("accepts configured secret header or bearer token and rejects invalid", func(t *testing.T) {
+		t.Setenv(envMemoWebhookSecret, secret)
+		alerts := livebridge.NewAlertBus(4)
+		srv := httptest.NewServer(newBriefingMux(briefingFakeConnector{}, alerts, &actionStore{}, livebridge.DefaultModel))
+		defer srv.Close()
+
+		cases := []struct {
+			name       string
+			headerName string
+			headerVal  string
+			wantStatus int
+		}{
+			{name: "no header", wantStatus: http.StatusUnauthorized},
+			{name: "wrong webhook header", headerName: memoWebhookHeader, headerVal: "wrong", wantStatus: http.StatusUnauthorized},
+			{name: "wrong bearer token", headerName: "Authorization", headerVal: "Bearer wrong", wantStatus: http.StatusUnauthorized},
+			{name: "valid webhook header", headerName: memoWebhookHeader, headerVal: secret, wantStatus: http.StatusOK},
+			{name: "valid bearer token", headerName: "Authorization", headerVal: "Bearer " + secret, wantStatus: http.StatusOK},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/memo", bytes.NewReader(memoBody))
+				if err != nil {
+					t.Fatalf("http.NewRequest failed: %v", err)
+				}
+				req.Header.Set("Content-Type", "application/json")
+				if tc.headerName != "" {
+					req.Header.Set(tc.headerName, tc.headerVal)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatalf("POST /api/memo failed: %v", err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != tc.wantStatus {
+					t.Errorf("POST /api/memo (%s) status = %d, want %d", tc.name, resp.StatusCode, tc.wantStatus)
+				}
+			})
+		}
+	})
+}
+
+func TestPocketBriefing_CORSPreflightOptions(t *testing.T) {
+	t.Setenv("ALLOWED_ORIGINS", "https://briefing.example.com")
+	srv := httptest.NewServer(newBriefingMux(briefingFakeConnector{}, livebridge.NewAlertBus(4), &actionStore{}, livebridge.DefaultModel))
+	defer srv.Close()
+
+	for _, path := range []string{"/api/actions", "/api/memo"} {
+		// Allowed origin preflight returns 204 with CORS headers without requiring a session cookie.
+		req, err := http.NewRequest(http.MethodOptions, srv.URL+path, nil)
+		if err != nil {
+			t.Fatalf("http.NewRequest failed: %v", err)
+		}
+		req.Header.Set("Origin", "https://briefing.example.com")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("OPTIONS %s failed: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Errorf("OPTIONS %s allowed origin status = %d, want %d", path, resp.StatusCode, http.StatusNoContent)
+		}
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "https://briefing.example.com" {
+			t.Errorf("OPTIONS %s Access-Control-Allow-Origin = %q, want %q", path, got, "https://briefing.example.com")
+		}
+
+		// Disallowed origin preflight returns 403 Forbidden.
+		badReq, err := http.NewRequest(http.MethodOptions, srv.URL+path, nil)
+		if err != nil {
+			t.Fatalf("http.NewRequest failed: %v", err)
+		}
+		badReq.Header.Set("Origin", "https://evil.example.com")
+		badResp, err := http.DefaultClient.Do(badReq)
+		if err != nil {
+			t.Fatalf("OPTIONS %s disallowed origin failed: %v", path, err)
+		}
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusForbidden {
+			t.Errorf("OPTIONS %s disallowed origin status = %d, want %d", path, badResp.StatusCode, http.StatusForbidden)
+		}
 	}
 }

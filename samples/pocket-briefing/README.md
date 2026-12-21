@@ -11,7 +11,19 @@ Single-binary Go voice briefing desk importing `github.com/ghchinoy/livebridge v
 
 ```bash
 ../../run.sh pocket-briefing
-# Listening on http://localhost:8094
+# Listening on http://127.0.0.1:8094
+# Open the one-time bootstrap URL printed on stderr to establish the local session cookie.
+```
+
+### Send a Webhook Memo (`POST /api/memo`)
+
+Set `MEMO_WEBHOOK_SECRET` before starting the server, then send it via `X-Memo-Webhook-Secret` (or `Authorization: Bearer <secret>`):
+
+```bash
+curl -X POST http://127.0.0.1:8094/api/memo \
+  -H "Content-Type: application/json" \
+  -H "X-Memo-Webhook-Secret: $MEMO_WEBHOOK_SECRET" \
+  -d '{"from":"release-bot","subject":"Canary green","body":"0 error budget burn"}'
 ```
 
 ### Try Drop-File Briefing from Another Terminal
