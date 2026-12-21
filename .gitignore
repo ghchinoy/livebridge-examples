@@ -8,6 +8,8 @@
 
 # Local IDE & agent harness metadata
 .serena/
+.stitch.json
+stitch.json
 .claude/
 .cursor/
 .agents/

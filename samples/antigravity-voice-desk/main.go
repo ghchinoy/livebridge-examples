@@ -262,7 +262,7 @@ func newVoiceDeskMux(
 		),
 	)
 
-	var staticHandler http.Handler = http.NotFoundHandler()
+	staticHandler := http.NotFoundHandler()
 	if _, err := os.Stat("frontend/dist"); err == nil {
 		staticHandler = http.FileServer(http.Dir("frontend/dist"))
 	}
