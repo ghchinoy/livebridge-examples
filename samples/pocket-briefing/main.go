@@ -40,6 +40,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/ghchinoy/livebridge"
+	"github.com/ghchinoy/livebridge/auth"
 	"github.com/ghchinoy/livebridge/browser"
 )
 
@@ -68,6 +69,18 @@ type memoPayload struct {
 	Body    string `json:"body"`
 }
 
+const defaultMaxSessions = 16
+
+type briefingOptions struct {
+	hostGuard  *auth.HostGuard
+	sessionCap *auth.SessionCap
+	bootstrap  *auth.LoopbackBootstrap
+}
+
+func listenAddr(port string) string {
+	return auth.LoopbackAddr(port)
+}
+
 func main() {
 	inboxDir := flag.String("inbox", "./inbox", "Directory watched for new .txt/.md memos")
 	port := flag.String("port", envOr("PORT", "8094"), "HTTP listen port")
@@ -89,9 +102,16 @@ func main() {
 	go watchInboxDirectory(ctx, *inboxDir, alerts)
 
 	model := envOr("GEMINI_LIVE_MODEL", livebridge.DefaultModel)
-	addr := ":" + *port
-	slog.Info("Pocket Briefing listening", "url", "http://localhost"+addr, "inbox", *inboxDir, "model", model)
-	srv := livebridge.NewHTTPServer(addr, newBriefingMux(clients, alerts, store, model))
+	addr := listenAddr(*port)
+	var opts briefingOptions
+	if envBool("LOOPBACK_BOOTSTRAP") {
+		opts.bootstrap = auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
+		// Print the single-use URL directly to stderr; never log bootstrap tokens.
+		fmt.Fprintf(os.Stderr, "Open Pocket Briefing (one-time bootstrap URL): %s\n", opts.bootstrap.BootstrapURL("http://"+addr))
+	}
+
+	slog.Info("Pocket Briefing listening", "url", "http://"+addr, "inbox", *inboxDir, "model", model)
+	srv := livebridge.NewHTTPServer(addr, newBriefingHandler(clients, alerts, store, model, opts))
 	srv.BaseContext = func(net.Listener) context.Context { return ctx }
 
 	go func() {
@@ -109,8 +129,20 @@ func main() {
 	}
 }
 
-func newBriefingMux(connector livebridge.Connector, alerts *livebridge.AlertBus, store *actionStore, defaultModel string) *http.ServeMux {
+func newBriefingMux(connector livebridge.Connector, alerts *livebridge.AlertBus, store *actionStore, defaultModel string) http.Handler {
+	return newBriefingHandler(connector, alerts, store, defaultModel, briefingOptions{})
+}
+
+func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.AlertBus, store *actionStore, defaultModel string, opts briefingOptions) http.Handler {
 	origins := livebridge.NewOriginPolicyFromEnv()
+	hostGuard := opts.hostGuard
+	if hostGuard == nil {
+		hostGuard = auth.NewHostGuardFromEnv()
+	}
+	sessionCap := opts.sessionCap
+	if sessionCap == nil {
+		sessionCap = auth.NewSessionCap(defaultMaxSessions)
+	}
 	reg := buildBriefingRegistry(store)
 	mux := http.NewServeMux()
 
@@ -152,7 +184,7 @@ func newBriefingMux(connector livebridge.Connector, alerts *livebridge.AlertBus,
 		_ = json.NewEncoder(w).Encode(map[string]any{"published": true, "id": id})
 	}))
 
-	mux.Handle("GET /ws/live", livebridge.NewFixedHandler(livebridge.FixedHandlerConfig{
+	wsHandler := livebridge.NewFixedHandler(livebridge.FixedHandlerConfig{
 		Connector:    connector,
 		OriginPolicy: origins,
 		Registry:     reg,
@@ -181,9 +213,15 @@ func newBriefingMux(connector livebridge.Connector, alerts *livebridge.AlertBus,
 			ProactiveAudio:           livebridge.Bool(true),
 			ContextWindowCompression: livebridge.Bool(true),
 		},
-	}))
+	})
+	// Scope SessionCap to the WebSocket route only so static asset loads and webhooks never consume session slots.
+	mux.Handle("GET /ws/live", sessionCap.Middleware(wsHandler))
 
-	return mux
+	var handler http.Handler = mux
+	if opts.bootstrap != nil {
+		handler = opts.bootstrap.Middleware(handler)
+	}
+	return hostGuard.Middleware(handler)
 }
 
 func buildBriefingRegistry(store *actionStore) *livebridge.FuncRegistry {
@@ -298,4 +336,13 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
