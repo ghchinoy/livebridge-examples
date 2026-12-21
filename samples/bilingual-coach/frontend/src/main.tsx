@@ -14,6 +14,7 @@
 
 import {
   PRESET_AVATARS,
+  getSpeakerLabel,
   type LiveSession,
   type LiveSessionMode,
 } from '@ghchinoy/livebridge';
@@ -381,7 +382,9 @@ function CoachApp() {
             border
             border-radius="l"
             padding="m"
+            role="log"
             aria-live="polite"
+            aria-relevant="additions text"
           >
             <lustrous-flex direction="column" gap="s">
               {transcript.length === 0 ? (
@@ -406,6 +409,13 @@ function CoachApp() {
                     }
                     border={item.type === 'tool'}
                   >
+                    <lustrous-text
+                      className="turn-speaker"
+                      variant="body-small"
+                      muted
+                    >
+                      {getSpeakerLabel(item.type)}
+                    </lustrous-text>
                     <lustrous-prose-text
                       variant={item.type === 'tool' ? 'code' : 'body-medium'}
                       language={scenario.languageCode}

@@ -40,3 +40,11 @@
   max-width: 100%;
   align-self: stretch;
 }
+
+.turn-speaker {
+  display: block;
+  margin-bottom: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+}
