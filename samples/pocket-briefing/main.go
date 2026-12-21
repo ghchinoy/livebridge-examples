@@ -20,6 +20,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
 	"flag"
@@ -69,12 +70,17 @@ type memoPayload struct {
 	Body    string `json:"body"`
 }
 
-const defaultMaxSessions = 16
+const (
+	defaultMaxSessions   = 16
+	envMemoWebhookSecret = "MEMO_WEBHOOK_SECRET"
+	memoWebhookHeader    = "X-Memo-Webhook-Secret"
+)
 
 type briefingOptions struct {
-	hostGuard  *auth.HostGuard
-	sessionCap *auth.SessionCap
-	bootstrap  *auth.LoopbackBootstrap
+	hostGuard         *auth.HostGuard
+	sessionCap        *auth.SessionCap
+	bootstrap         *auth.LoopbackBootstrap
+	memoWebhookSecret string
 }
 
 func listenAddr(port string) string {
@@ -103,12 +109,12 @@ func main() {
 
 	model := envOr("GEMINI_LIVE_MODEL", livebridge.DefaultModel)
 	addr := listenAddr(*port)
-	var opts briefingOptions
-	if envBool("LOOPBACK_BOOTSTRAP") {
-		opts.bootstrap = auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
-		// Print the single-use URL directly to stderr; never log bootstrap tokens.
-		fmt.Fprintf(os.Stderr, "Open Pocket Briefing (one-time bootstrap URL): %s\n", opts.bootstrap.BootstrapURL("http://"+addr))
+	opts := briefingOptions{
+		bootstrap:         auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{}),
+		memoWebhookSecret: strings.TrimSpace(os.Getenv(envMemoWebhookSecret)),
 	}
+	// Print the single-use URL directly to stderr; never log bootstrap tokens.
+	fmt.Fprintf(os.Stderr, "Open Pocket Briefing (one-time bootstrap URL): %s\n", opts.bootstrap.BootstrapURL("http://"+addr))
 
 	slog.Info("Pocket Briefing listening", "url", "http://"+addr, "inbox", *inboxDir, "model", model)
 	srv := livebridge.NewHTTPServer(addr, newBriefingHandler(clients, alerts, store, model, opts))
@@ -143,22 +149,32 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 	if sessionCap == nil {
 		sessionCap = auth.NewSessionCap(defaultMaxSessions)
 	}
+	bootstrap := opts.bootstrap
+	if bootstrap == nil {
+		bootstrap = auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
+	}
+	memoSecret := strings.TrimSpace(opts.memoWebhookSecret)
+	if memoSecret == "" {
+		memoSecret = strings.TrimSpace(os.Getenv(envMemoWebhookSecret))
+	}
 	reg := buildBriefingRegistry(store)
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+	mux.Handle("GET /{$}", bootstrap.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(indexHTML)
-	})
-	mux.Handle("GET /livebridge.js", browser.Handler())
+	})))
+	mux.Handle("GET /livebridge.js", bootstrap.Middleware(browser.Handler()))
 
-	mux.HandleFunc("GET /api/actions", origins.WithCORS(func(w http.ResponseWriter, _ *http.Request) {
+	actionsHandler := bootstrap.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(store.list())
 	}))
+	mux.HandleFunc("GET /api/actions", origins.WithCORS(actionsHandler.ServeHTTP))
+	mux.HandleFunc("OPTIONS /api/actions", origins.WithCORS(func(http.ResponseWriter, *http.Request) {}))
 
 	var memoSeq atomic.Uint64
-	mux.HandleFunc("POST /api/memo", origins.WithCORS(func(w http.ResponseWriter, r *http.Request) {
+	memoHandler := memoAuthMiddleware(bootstrap, memoSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var p memoPayload
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
@@ -183,6 +199,8 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"published": true, "id": id})
 	}))
+	mux.HandleFunc("POST /api/memo", origins.WithCORS(memoHandler.ServeHTTP))
+	mux.HandleFunc("OPTIONS /api/memo", origins.WithCORS(func(http.ResponseWriter, *http.Request) {}))
 
 	wsHandler := livebridge.NewFixedHandler(livebridge.FixedHandlerConfig{
 		Connector:    connector,
@@ -215,13 +233,41 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 		},
 	})
 	// Scope SessionCap to the WebSocket route only so static asset loads and webhooks never consume session slots.
-	mux.Handle("GET /ws/live", sessionCap.Middleware(wsHandler))
+	// Enforce LoopbackBootstrap outside SessionCap so unauthenticated callers cannot consume session slots.
+	mux.Handle("GET /ws/live", bootstrap.Middleware(sessionCap.Middleware(wsHandler)))
 
-	var handler http.Handler = mux
-	if opts.bootstrap != nil {
-		handler = opts.bootstrap.Middleware(handler)
+	return hostGuard.Middleware(mux)
+}
+
+func memoAuthMiddleware(bootstrap *auth.LoopbackBootstrap, webhookSecret string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, err := bootstrap.Authenticate(r); err == nil {
+			next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), id)))
+			return
+		}
+		if authorizeMemoWebhook(r, webhookSecret) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+	})
+}
+
+func authorizeMemoWebhook(r *http.Request, secret string) bool {
+	if secret == "" {
+		return false
 	}
-	return hostGuard.Middleware(handler)
+	candidate := strings.TrimSpace(r.Header.Get(memoWebhookHeader))
+	if candidate == "" {
+		if authz := r.Header.Get("Authorization"); len(authz) > 7 && strings.EqualFold(authz[:7], "Bearer ") {
+			candidate = strings.TrimSpace(authz[7:])
+		}
+	}
+	if candidate == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(secret)) == 1
 }
 
 func buildBriefingRegistry(store *actionStore) *livebridge.FuncRegistry {
@@ -336,13 +382,4 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-func envBool(key string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
 }
