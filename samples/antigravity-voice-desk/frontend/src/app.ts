@@ -96,6 +96,18 @@ export class AntigravityVoiceDesk extends LustrousElement {
   private artifactPath = '';
   private steps: StepLog[] = [];
   private nextStepId = 0;
+  private ticketAuthEnabled = false;
+
+  private async loadAuthConfig(): Promise<void> {
+    try {
+      const res = await fetch('/api/auth-config');
+      if (!res.ok) return;
+      const cfg = (await res.json()) as { ticketAuth?: boolean };
+      this.ticketAuthEnabled = cfg.ticketAuth === true;
+    } catch {
+      // Optional probe; default to cookie / direct WebSocket auth.
+    }
+  }
 
   private async startSession(): Promise<void> {
     this.live.session.lastWarning = '';
@@ -106,44 +118,34 @@ export class AntigravityVoiceDesk extends LustrousElement {
     await this.live.connect({
       mode: this.selectedMode,
       endpoint: '/ws',
+      ...(this.ticketAuthEnabled ? { ticketEndpoint: '/api/ticket' } : {}),
       videoElement: this.selectedMode === 'avatar' ? videoEl : null,
       initialPayload: {
         mode: this.selectedMode,
         avatarData: this.selectedAvatar,
         voiceName: defaultVoiceForAvatar(this.selectedAvatar) || 'Aoede',
       },
-      onCustomMessage: (msg) => {
-        if (msg.type === 'sandbox_step') {
-          if (typeof msg.environmentId === 'string' && msg.environmentId) {
-            this.environmentId = msg.environmentId;
+      onSandboxStep: (step) => {
+        this.steps = [
+          {
+            id: ++this.nextStepId,
+            jobId: step.jobId,
+            kind: step.kind || 'step',
+            detail: step.detail,
+            output: step.output,
+          },
+          ...this.steps,
+        ].slice(0, MAX_STEPS);
+        this.requestUpdate();
+      },
+      onSandboxArtifact: (artifact) => {
+        if (artifact.url) {
+          this.artifactUrl = artifact.url;
+          this.artifactPath = artifact.path;
+          if (artifact.environmentId) {
+            this.environmentId = artifact.environmentId;
           }
-          this.steps = [
-            {
-              id: ++this.nextStepId,
-              jobId: String(msg.jobId ?? ''),
-              kind: String(msg.kind ?? 'step'),
-              detail: String(msg.detail ?? ''),
-              output:
-                typeof msg.output === 'string' ? msg.output : undefined,
-            },
-            ...this.steps,
-          ].slice(0, MAX_STEPS);
           this.requestUpdate();
-        } else if (msg.type === 'sandbox_artifact') {
-          const src =
-            typeof msg.url === 'string' && msg.url
-              ? msg.url
-              : typeof msg.dataUrl === 'string'
-                ? msg.dataUrl
-                : '';
-          if (src) {
-            this.artifactUrl = src;
-            this.artifactPath = String(msg.path ?? '');
-            if (typeof msg.environmentId === 'string' && msg.environmentId) {
-              this.environmentId = msg.environmentId;
-            }
-            this.requestUpdate();
-          }
         }
       },
     });
@@ -168,6 +170,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    void this.loadAuthConfig();
     this.themePreference = readLustrousThemePreference(
       THEME_STORAGE_KEY,
       'system',
@@ -195,7 +198,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
 
   protected override render() {
     const active = this.live.isConnected && !this.live.isTerminating;
-    const warning = this.live.session.lastWarning;
+    const warning = this.live.lastWarning;
 
     return html`
       <lustrous-flex

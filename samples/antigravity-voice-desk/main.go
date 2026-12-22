@@ -21,12 +21,11 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/ghchinoy/livebridge"
 	"github.com/ghchinoy/livebridge/auth"
@@ -42,17 +41,6 @@ const (
 - Because delegate_sandbox_task runs NON_BLOCKING, keep chatting naturally while the sandbox works; when the result and chart arrive, describe what the chart shows concisely.`
 )
 
-type voiceDeskAuthConfig struct {
-	Authenticator   auth.Authenticator
-	WSAuthenticator auth.Authenticator
-	Bootstrap       *auth.LoopbackBootstrap
-	Tickets         *auth.TicketStore
-	HostGuard       *auth.HostGuard
-	RateLimiter     *auth.IPRateLimiter
-	SessionCap      *auth.SessionCap
-	Mode            string
-}
-
 func main() {
 	ctx := context.Background()
 	liveClients, err := livebridge.NewClientPoolFromEnv()
@@ -65,167 +53,56 @@ func main() {
 	}
 
 	port := envOr("PORT", "8096")
-	liveModel := envOr("GEMINI_LIVE_MODEL", livebridge.DefaultModel)
+	liveModel := livebridge.DefaultModelFromEnv()
 	agentID := envOr("GEMINI_MANAGED_AGENT", managedagent.DefaultAgent)
 
-	authCfg, err := newVoiceDeskAuthConfigFromEnv()
+	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
+		MaxConcurrentSessions: defaultMaxConcurrentSessions,
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	addr, err := resolveBindAddr(port, authCfg.Bootstrap == nil)
+	addr, err := guard.ResolveBindAddr(port)
 	if err != nil {
 		log.Fatal(err)
 	}
 
+	guard.PrintStartupNotice(os.Stderr, "Antigravity Voice Desk", addr)
 	slog.Info("Antigravity Voice Desk listening",
-		"url", localBaseURL(addr),
+		"url", auth.LocalBaseURL(addr),
 		"addr", addr,
-		"auth", authCfg.Mode,
+		"auth", guard.Mode(),
 		"liveModel", liveModel,
 		"managedAgent", agentID,
 	)
-	if authCfg.Bootstrap != nil {
-		// Print the single-use startup URL directly to stderr for the local
-		// operator; never emit bootstrap tokens to shared structured logs.
-		_, _ = fmt.Fprintf(os.Stderr, "Open local UI (one-time bootstrap URL): %s\n", authCfg.Bootstrap.BootstrapURL(localBaseURL(addr)))
-	}
-	srv := livebridge.NewHTTPServer(addr, newVoiceDeskMux(liveClients, sandboxRunner, liveModel, agentID, authCfg))
+	srv := livebridge.NewHTTPServer(addr, newVoiceDeskMux(liveClients, sandboxRunner, liveModel, agentID, guard))
 	log.Fatal(srv.ListenAndServe())
-}
-
-func resolveBindAddr(port string, hasProdAuth bool) (string, error) {
-	bindAddr := strings.TrimSpace(os.Getenv("BIND_ADDR"))
-	if bindAddr == "" {
-		return auth.LoopbackAddr(port), nil
-	}
-	if !livebridge.IsLoopbackHost(livebridge.HostOnly(bindAddr)) && !hasProdAuth {
-		return "", fmt.Errorf("non-loopback BIND_ADDR %q requires %s or %s to be configured",
-			bindAddr, auth.EnvIAPAudience, auth.EnvTicketHMACSecret)
-	}
-	return bindAddr, nil
-}
-
-func localBaseURL(addr string) string {
-	if strings.HasPrefix(addr, ":") {
-		return "http://127.0.0.1" + addr
-	}
-	return "http://" + addr
-}
-
-func newVoiceDeskAuthConfigFromEnv() (voiceDeskAuthConfig, error) {
-	hostGuard := auth.NewHostGuardFromEnv()
-	sessionCap := auth.NewSessionCap(defaultMaxConcurrentSessions)
-
-	hasIAP := strings.TrimSpace(os.Getenv(auth.EnvIAPAudience)) != ""
-	hasTicketSecret := strings.TrimSpace(os.Getenv(auth.EnvTicketHMACSecret)) != ""
-
-	if hasIAP {
-		iapAuth, err := auth.NewIAPAuthenticatorFromEnv()
-		if err != nil {
-			return voiceDeskAuthConfig{}, err
-		}
-		rateLimiter := auth.NewIPRateLimiter(auth.RateLimitConfig{
-			TrustProxyHeaders: true,
-			TrustedProxyHops:  1,
-		})
-		if hasTicketSecret {
-			tickets, err := auth.NewTicketStoreFromEnv()
-			if err != nil {
-				return voiceDeskAuthConfig{}, err
-			}
-			return voiceDeskAuthConfig{
-				Authenticator:   iapAuth,
-				WSAuthenticator: auth.AnyAuthenticator(iapAuth, tickets),
-				Tickets:         tickets,
-				HostGuard:       hostGuard,
-				RateLimiter:     rateLimiter,
-				SessionCap:      sessionCap,
-				Mode:            "iap+ticket",
-			}, nil
-		}
-		return voiceDeskAuthConfig{
-			Authenticator:   iapAuth,
-			WSAuthenticator: iapAuth,
-			HostGuard:       hostGuard,
-			RateLimiter:     rateLimiter,
-			SessionCap:      sessionCap,
-			Mode:            "iap",
-		}, nil
-	}
-
-	if hasTicketSecret {
-		tickets, err := auth.NewTicketStoreFromEnv()
-		if err != nil {
-			return voiceDeskAuthConfig{}, err
-		}
-		rateLimiter := auth.NewIPRateLimiter(auth.RateLimitConfig{
-			TrustProxyHeaders: true,
-			TrustedProxyHops:  1,
-		})
-		return voiceDeskAuthConfig{
-			Authenticator:   tickets,
-			WSAuthenticator: tickets,
-			Tickets:         tickets,
-			HostGuard:       hostGuard,
-			RateLimiter:     rateLimiter,
-			SessionCap:      sessionCap,
-			Mode:            "ticket",
-		}, nil
-	}
-
-	bootstrap := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
-	rateLimiter := auth.NewIPRateLimiter(auth.RateLimitConfig{})
-	return voiceDeskAuthConfig{
-		Authenticator:   bootstrap,
-		WSAuthenticator: bootstrap,
-		Bootstrap:       bootstrap,
-		HostGuard:       hostGuard,
-		RateLimiter:     rateLimiter,
-		SessionCap:      sessionCap,
-		Mode:            "loopback-bootstrap",
-	}, nil
 }
 
 func newVoiceDeskMux(
 	connector livebridge.Connector,
 	runner managedagent.Runner,
 	defaultLiveModel, agentID string,
-	cfg voiceDeskAuthConfig,
+	guard *auth.ServerGuard,
 ) http.Handler {
 	artifacts := managedagent.NewArtifactStore(managedagent.DefaultMaxArtifacts)
-
-	hostGuard := cfg.HostGuard
-	if hostGuard == nil {
-		hostGuard = auth.NewHostGuardFromEnv()
-	}
-	rateLimiter := cfg.RateLimiter
-	if rateLimiter == nil {
-		rateLimiter = auth.NewIPRateLimiter(auth.RateLimitConfig{})
-	}
-	sessionCap := cfg.SessionCap
-	if sessionCap == nil {
-		sessionCap = auth.NewSessionCap(defaultMaxConcurrentSessions)
-	}
-	authenticator := cfg.Authenticator
-	if authenticator == nil && cfg.Bootstrap != nil {
-		authenticator = cfg.Bootstrap
-	}
-	wsAuthenticator := cfg.WSAuthenticator
-	if wsAuthenticator == nil {
-		wsAuthenticator = authenticator
+	if guard == nil {
+		guard = auth.NewServerGuard(auth.ServerGuardConfig{
+			MaxConcurrentSessions: defaultMaxConcurrentSessions,
+		})
 	}
 
 	mux := http.NewServeMux()
-
-	if cfg.Tickets != nil && authenticator != nil && authenticator != cfg.Tickets {
-		mux.Handle("POST /api/ticket",
-			rateLimiter.Middleware(auth.Middleware(authenticator, cfg.Tickets.IssueHandler(nil))),
-		)
-	}
-	if cfg.Bootstrap != nil {
-		mux.Handle("GET /api/bootstrap", cfg.Bootstrap.Middleware(http.NotFoundHandler()))
-	}
-	mux.Handle("GET /api/artifacts/{id}", auth.Middleware(authenticator, artifacts.Handler()))
+	guard.MountAuthRoutes(mux)
+	mux.HandleFunc("GET /api/auth-config", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"authMode":   guard.Mode(),
+			"ticketAuth": guard.Tickets() != nil,
+		})
+	})
+	mux.Handle("GET /api/artifacts/{id}", guard.ProtectHTTP(artifacts.Handler()))
 
 	wsHandler := livebridge.NewDynamicHandler(livebridge.DynamicHandlerConfig{
 		Connector:        connector,
@@ -256,25 +133,21 @@ func newVoiceDeskMux(
 			NonBlocking:   true,
 		}),
 	})
-	mux.Handle("GET /ws",
-		rateLimiter.Middleware(
-			auth.Middleware(wsAuthenticator, sessionCap.Middleware(wsHandler)),
-		),
-	)
+	mux.Handle("GET /ws", guard.ProtectWS(wsHandler))
 
 	staticHandler := http.NotFoundHandler()
 	if _, err := os.Stat("frontend/dist"); err == nil {
 		staticHandler = http.FileServer(http.Dir("frontend/dist"))
 	}
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" && cfg.Bootstrap != nil && r.URL.Query().Has(auth.DefaultBootstrapQueryParam) {
-			cfg.Bootstrap.Middleware(staticHandler).ServeHTTP(w, r)
+		if r.URL.Path == "/" && guard.Bootstrap() != nil && r.URL.Query().Has(auth.DefaultBootstrapQueryParam) {
+			guard.Bootstrap().Middleware(staticHandler).ServeHTTP(w, r)
 			return
 		}
 		staticHandler.ServeHTTP(w, r)
 	}))
 
-	return hostGuard.Middleware(mux)
+	return guard.GuardMux(mux)
 }
 
 func envOr(key, fallback string) string {

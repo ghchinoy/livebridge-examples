@@ -88,10 +88,9 @@ func TestAntigravityVoiceDesk_DelegatesStreamsStepsArtifactsAndAlertBus(t *testi
 		runner,
 		livebridge.DefaultModel,
 		managedagent.DefaultAgent,
-		voiceDeskAuthConfig{
-			Authenticator: bootstrap,
-			Bootstrap:     bootstrap,
-		},
+		auth.NewServerGuard(auth.ServerGuardConfig{
+			Bootstrap: bootstrap,
+		}),
 	))
 	defer srv.Close()
 
@@ -226,10 +225,9 @@ func TestAntigravityVoiceDesk_UnauthenticatedRejected(t *testing.T) {
 		&fakeManagedRunner{},
 		livebridge.DefaultModel,
 		managedagent.DefaultAgent,
-		voiceDeskAuthConfig{
-			Authenticator: bootstrap,
-			Bootstrap:     bootstrap,
-		},
+		auth.NewServerGuard(auth.ServerGuardConfig{
+			Bootstrap: bootstrap,
+		}),
 	))
 	defer srv.Close()
 
@@ -301,10 +299,9 @@ func TestAntigravityVoiceDesk_HostGuardRateLimitAndSessionCap(t *testing.T) {
 
 	t.Run("HostGuard rejects DNS-rebinding Host with 421", func(t *testing.T) {
 		bs := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
-		handler := newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, voiceDeskAuthConfig{
-			Authenticator: bs,
-			Bootstrap:     bs,
-		})
+		handler := newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, auth.NewServerGuard(auth.ServerGuardConfig{
+			Bootstrap: bs,
+		}))
 		req := httptest.NewRequest(http.MethodGet, "http://evil.example/ws", nil)
 		req.Host = "evil.example"
 		rr := httptest.NewRecorder()
@@ -316,11 +313,10 @@ func TestAntigravityVoiceDesk_HostGuardRateLimitAndSessionCap(t *testing.T) {
 
 	t.Run("SessionCap rejects excess concurrent GET /ws with 503", func(t *testing.T) {
 		bs := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
-		srv := httptest.NewServer(newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, voiceDeskAuthConfig{
-			Authenticator: bs,
-			Bootstrap:     bs,
-			SessionCap:    auth.NewSessionCap(1),
-		}))
+		srv := httptest.NewServer(newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, auth.NewServerGuard(auth.ServerGuardConfig{
+			Bootstrap:  bs,
+			SessionCap: auth.NewSessionCap(1),
+		})))
 		defer srv.Close()
 
 		cookie := redeemBootstrapCookie(t, srv.URL, bs)
@@ -357,14 +353,13 @@ func TestAntigravityVoiceDesk_HostGuardRateLimitAndSessionCap(t *testing.T) {
 
 	t.Run("IPRateLimiter throttles GET /ws bursts with 429", func(t *testing.T) {
 		bs := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
-		handler := newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, voiceDeskAuthConfig{
-			Authenticator: bs,
-			Bootstrap:     bs,
+		handler := newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, auth.NewServerGuard(auth.ServerGuardConfig{
+			Bootstrap: bs,
 			RateLimiter: auth.NewIPRateLimiter(auth.RateLimitConfig{
 				RequestsPerMinute: 1,
 				Burst:             1,
 			}),
-		})
+		}))
 
 		req1 := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8096/ws", nil)
 		req1.RemoteAddr = "127.0.0.1:12345"
@@ -399,11 +394,11 @@ func TestAntigravityVoiceDesk_IAPTicketMode(t *testing.T) {
 	})
 	tickets := auth.NewTicketStore(auth.TicketConfig{})
 
-	srv := httptest.NewServer(newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, voiceDeskAuthConfig{
+	srv := httptest.NewServer(newVoiceDeskMux(connector, &fakeManagedRunner{}, livebridge.DefaultModel, managedagent.DefaultAgent, auth.NewServerGuard(auth.ServerGuardConfig{
 		Authenticator:   stubIAP,
 		WSAuthenticator: auth.AnyAuthenticator(stubIAP, tickets),
 		Tickets:         tickets,
-	}))
+	})))
 	defer srv.Close()
 
 	// Unauthenticated POST /api/ticket fails with 401.
@@ -468,34 +463,34 @@ func TestAntigravityVoiceDesk_IAPTicketMode(t *testing.T) {
 }
 
 func TestResolveBindAddr(t *testing.T) {
+	loopbackGuard := auth.NewServerGuard(auth.ServerGuardConfig{})
+	prodGuard := auth.NewServerGuard(auth.ServerGuardConfig{
+		Authenticator: auth.AuthenticatorFunc(func(*http.Request) (auth.Identity, error) {
+			return auth.Identity{Subject: "prod"}, nil
+		}),
+		Mode: auth.AuthModeIAP,
+	})
+
 	t.Run("defaults to loopback with PORT", func(t *testing.T) {
 		t.Setenv("BIND_ADDR", "")
-		got, err := resolveBindAddr("8096", false)
+		got, err := loopbackGuard.ResolveBindAddr("8096")
 		if err != nil {
-			t.Fatalf("resolveBindAddr returned unexpected error: %v", err)
+			t.Fatalf("ResolveBindAddr returned unexpected error: %v", err)
 		}
 		if got != "127.0.0.1:8096" {
-			t.Errorf("resolveBindAddr(\"8096\", false) = %q, want %q", got, "127.0.0.1:8096")
-		}
-
-		gotCustomPort, err := resolveBindAddr("9099", false)
-		if err != nil {
-			t.Fatalf("resolveBindAddr custom port error: %v", err)
-		}
-		if gotCustomPort != "127.0.0.1:9099" {
-			t.Errorf("resolveBindAddr(\"9099\", false) = %q, want %q", gotCustomPort, "127.0.0.1:9099")
+			t.Errorf("ResolveBindAddr(\"8096\") = %q, want %q", got, "127.0.0.1:8096")
 		}
 	})
 
 	t.Run("allows explicit loopback BIND_ADDR without prod auth", func(t *testing.T) {
 		for _, addr := range []string{"127.0.0.1:9090", "[::1]:9090", "localhost:9090"} {
 			t.Setenv("BIND_ADDR", addr)
-			got, err := resolveBindAddr("8096", false)
+			got, err := loopbackGuard.ResolveBindAddr("8096")
 			if err != nil {
-				t.Errorf("resolveBindAddr with loopback BIND_ADDR=%q failed: %v", addr, err)
+				t.Errorf("ResolveBindAddr with loopback BIND_ADDR=%q failed: %v", addr, err)
 			}
 			if got != addr {
-				t.Errorf("resolveBindAddr with BIND_ADDR=%q = %q, want %q", addr, got, addr)
+				t.Errorf("ResolveBindAddr with BIND_ADDR=%q = %q, want %q", addr, got, addr)
 			}
 		}
 	})
@@ -503,20 +498,20 @@ func TestResolveBindAddr(t *testing.T) {
 	t.Run("rejects non-loopback BIND_ADDR without prod auth", func(t *testing.T) {
 		for _, addr := range []string{":8096", "0.0.0.0:8096", "[::]:8096"} {
 			t.Setenv("BIND_ADDR", addr)
-			if _, err := resolveBindAddr("8096", false); err == nil {
-				t.Errorf("resolveBindAddr with non-loopback BIND_ADDR=%q and hasProdAuth=false succeeded, want error", addr)
+			if _, err := loopbackGuard.ResolveBindAddr("8096"); err == nil {
+				t.Errorf("ResolveBindAddr with non-loopback BIND_ADDR=%q succeeded, want error", addr)
 			}
 		}
 	})
 
 	t.Run("allows non-loopback BIND_ADDR with prod auth", func(t *testing.T) {
 		t.Setenv("BIND_ADDR", ":8096")
-		got, err := resolveBindAddr("8096", true)
+		got, err := prodGuard.ResolveBindAddr("8096")
 		if err != nil {
-			t.Fatalf("resolveBindAddr with BIND_ADDR=:8096 and hasProdAuth=true failed: %v", err)
+			t.Fatalf("ResolveBindAddr with BIND_ADDR=:8096 failed: %v", err)
 		}
 		if got != ":8096" {
-			t.Errorf("resolveBindAddr = %q, want %q", got, ":8096")
+			t.Errorf("ResolveBindAddr = %q, want %q", got, ":8096")
 		}
 	})
 }

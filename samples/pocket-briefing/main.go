@@ -77,6 +77,7 @@ const (
 )
 
 type briefingOptions struct {
+	guard             *auth.ServerGuard
 	hostGuard         *auth.HostGuard
 	sessionCap        *auth.SessionCap
 	bootstrap         *auth.LoopbackBootstrap
@@ -107,16 +108,24 @@ func main() {
 	store := &actionStore{}
 	go watchInboxDirectory(ctx, *inboxDir, alerts)
 
-	model := envOr("GEMINI_LIVE_MODEL", livebridge.DefaultModel)
-	addr := listenAddr(*port)
+	model := livebridge.DefaultModelFromEnv()
+	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
+		MaxConcurrentSessions: defaultMaxSessions,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	addr, err := guard.ResolveBindAddr(*port)
+	if err != nil {
+		log.Fatal(err)
+	}
 	opts := briefingOptions{
-		bootstrap:         auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{}),
+		guard:             guard,
 		memoWebhookSecret: strings.TrimSpace(os.Getenv(envMemoWebhookSecret)),
 	}
-	// Print the single-use URL directly to stderr; never log bootstrap tokens.
-	fmt.Fprintf(os.Stderr, "Open Pocket Briefing (one-time bootstrap URL): %s\n", opts.bootstrap.BootstrapURL("http://"+addr))
+	guard.PrintStartupNotice(os.Stderr, "Pocket Briefing", addr)
 
-	slog.Info("Pocket Briefing listening", "url", "http://"+addr, "inbox", *inboxDir, "model", model)
+	slog.Info("Pocket Briefing listening", "url", auth.LocalBaseURL(addr), "auth", guard.Mode(), "inbox", *inboxDir, "model", model)
 	srv := livebridge.NewHTTPServer(addr, newBriefingHandler(clients, alerts, store, model, opts))
 	srv.BaseContext = func(net.Listener) context.Context { return ctx }
 
@@ -141,17 +150,14 @@ func newBriefingMux(connector livebridge.Connector, alerts *livebridge.AlertBus,
 
 func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.AlertBus, store *actionStore, defaultModel string, opts briefingOptions) http.Handler {
 	origins := livebridge.NewOriginPolicyFromEnv()
-	hostGuard := opts.hostGuard
-	if hostGuard == nil {
-		hostGuard = auth.NewHostGuardFromEnv()
-	}
-	sessionCap := opts.sessionCap
-	if sessionCap == nil {
-		sessionCap = auth.NewSessionCap(defaultMaxSessions)
-	}
-	bootstrap := opts.bootstrap
-	if bootstrap == nil {
-		bootstrap = auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
+	guard := opts.guard
+	if guard == nil {
+		guard = auth.NewServerGuard(auth.ServerGuardConfig{
+			Bootstrap:             opts.bootstrap,
+			HostGuard:             opts.hostGuard,
+			SessionCap:            opts.sessionCap,
+			MaxConcurrentSessions: defaultMaxSessions,
+		})
 	}
 	memoSecret := strings.TrimSpace(opts.memoWebhookSecret)
 	if memoSecret == "" {
@@ -159,14 +165,15 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 	}
 	reg := buildBriefingRegistry(store)
 	mux := http.NewServeMux()
+	guard.MountAuthRoutes(mux)
 
-	mux.Handle("GET /{$}", bootstrap.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	mux.Handle("GET /{$}", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(indexHTML)
 	})))
-	mux.Handle("GET /livebridge.js", bootstrap.Middleware(browser.Handler()))
+	mux.Handle("GET /livebridge.js", guard.ProtectHTTP(browser.Handler()))
 
-	actionsHandler := bootstrap.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	actionsHandler := guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(store.list())
 	}))
@@ -174,7 +181,7 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 	mux.HandleFunc("OPTIONS /api/actions", origins.WithCORS(func(http.ResponseWriter, *http.Request) {}))
 
 	var memoSeq atomic.Uint64
-	memoHandler := memoAuthMiddleware(bootstrap, memoSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	memoHandler := memoAuthMiddleware(guard.Authenticator(), memoSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var p memoPayload
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
@@ -233,15 +240,15 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 		},
 	})
 	// Scope SessionCap to the WebSocket route only so static asset loads and webhooks never consume session slots.
-	// Enforce LoopbackBootstrap outside SessionCap so unauthenticated callers cannot consume session slots.
-	mux.Handle("GET /ws/live", bootstrap.Middleware(sessionCap.Middleware(wsHandler)))
+	// Enforce auth outside SessionCap so unauthenticated callers cannot consume session slots.
+	mux.Handle("GET /ws/live", guard.ProtectWS(wsHandler))
 
-	return hostGuard.Middleware(mux)
+	return guard.GuardMux(mux)
 }
 
-func memoAuthMiddleware(bootstrap *auth.LoopbackBootstrap, webhookSecret string, next http.Handler) http.Handler {
+func memoAuthMiddleware(authenticator auth.Authenticator, webhookSecret string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, err := bootstrap.Authenticate(r); err == nil {
+		if id, err := authenticator.Authenticate(r); err == nil {
 			next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), id)))
 			return
 		}
