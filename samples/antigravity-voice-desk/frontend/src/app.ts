@@ -96,21 +96,8 @@ export class AntigravityVoiceDesk extends LustrousElement {
   private artifactPath = '';
   private steps: StepLog[] = [];
   private nextStepId = 0;
-  private ticketAuthEnabled = false;
-
-  private async loadAuthConfig(): Promise<void> {
-    try {
-      const res = await fetch('/api/auth-config');
-      if (!res.ok) return;
-      const cfg = (await res.json()) as { ticketAuth?: boolean };
-      this.ticketAuthEnabled = cfg.ticketAuth === true;
-    } catch {
-      // Optional probe; default to cookie / direct WebSocket auth.
-    }
-  }
 
   private async startSession(): Promise<void> {
-    this.live.session.lastWarning = '';
     this.steps = [];
     this.artifactUrl = '';
     const videoEl = this.renderRoot.querySelector<HTMLVideoElement>('#avatar');
@@ -118,7 +105,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
     await this.live.connect({
       mode: this.selectedMode,
       endpoint: '/ws',
-      ...(this.ticketAuthEnabled ? { ticketEndpoint: '/api/ticket' } : {}),
+      authConfigEndpoint: '/api/auth-config',
       videoElement: this.selectedMode === 'avatar' ? videoEl : null,
       initialPayload: {
         mode: this.selectedMode,
@@ -170,7 +157,6 @@ export class AntigravityVoiceDesk extends LustrousElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
-    void this.loadAuthConfig();
     this.themePreference = readLustrousThemePreference(
       THEME_STORAGE_KEY,
       'system',

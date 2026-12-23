@@ -38,7 +38,7 @@ func main() {
 		log.Fatal(err)
 	}
 	port := envOr("PORT", "8093")
-	model := envOr("GEMINI_LIVE_MODEL", livebridge.DefaultModel)
+	model := livebridge.DefaultModelFromEnvForBackend(clients.Backend())
 
 	addr := ":" + port
 	slog.Info("Bilingual Coach backend listening", "url", "http://localhost"+addr, "model", model)
@@ -50,9 +50,14 @@ func newCoachMux(connector livebridge.Connector, defaultModel string) *http.Serv
 	mux := http.NewServeMux()
 
 	mux.Handle("GET /ws", livebridge.NewDynamicHandler(livebridge.DynamicHandlerConfig{
-		Connector:        connector,
-		Registry:         reg,
-		AllowedModels:    []string{defaultModel, "gemini-3.5-flash-lite-live-preview"},
+		Connector: connector,
+		Registry:  reg,
+		AllowedModels: []string{
+			defaultModel,
+			livebridge.ModelGemini38Live,
+			livebridge.ModelGeminiLive1,
+			livebridge.ModelGemini4Live,
+		},
 		AllowedLocations: []string{livebridge.DefaultLocation},
 		ClientOverridePolicy: livebridge.ClientOverridePolicy{
 			AllowMode:              true,

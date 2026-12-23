@@ -21,7 +21,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"log/slog"
 	"net/http"
@@ -53,7 +52,7 @@ func main() {
 	}
 
 	port := envOr("PORT", "8096")
-	liveModel := livebridge.DefaultModelFromEnv()
+	liveModel := livebridge.DefaultModelFromEnvForBackend(liveClients.Backend())
 	agentID := envOr("GEMINI_MANAGED_AGENT", managedagent.DefaultAgent)
 
 	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
@@ -94,20 +93,18 @@ func newVoiceDeskMux(
 
 	mux := http.NewServeMux()
 	guard.MountAuthRoutes(mux)
-	mux.HandleFunc("GET /api/auth-config", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"authMode":   guard.Mode(),
-			"ticketAuth": guard.Tickets() != nil,
-		})
-	})
+	guard.MountAuthConfig(mux)
 	mux.Handle("GET /api/artifacts/{id}", guard.ProtectHTTP(artifacts.Handler()))
 
 	wsHandler := livebridge.NewDynamicHandler(livebridge.DynamicHandlerConfig{
-		Connector:        connector,
-		OriginPolicy:     livebridge.NewOriginPolicyFromEnv(),
-		AllowedModels:    []string{defaultLiveModel, "gemini-3.5-flash-lite-live-preview"},
+		Connector:    connector,
+		OriginPolicy: livebridge.NewOriginPolicyFromEnv(),
+		AllowedModels: []string{
+			defaultLiveModel,
+			livebridge.ModelGemini38Live,
+			livebridge.ModelGeminiLive1,
+			livebridge.ModelGemini4Live,
+		},
 		AllowedLocations: []string{livebridge.DefaultLocation},
 		ClientOverridePolicy: livebridge.ClientOverridePolicy{
 			AllowMode:             true,

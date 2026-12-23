@@ -108,7 +108,7 @@ func main() {
 	store := &actionStore{}
 	go watchInboxDirectory(ctx, *inboxDir, alerts)
 
-	model := livebridge.DefaultModelFromEnv()
+	model := livebridge.DefaultModelFromEnvForBackend(clients.Backend())
 	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
 		MaxConcurrentSessions: defaultMaxSessions,
 	})

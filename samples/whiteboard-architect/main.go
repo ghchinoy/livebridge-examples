@@ -46,7 +46,7 @@ func main() {
 		log.Fatal(err)
 	}
 	port := envOr("PORT", "8092")
-	model := envOr("GEMINI_LIVE_MODEL", livebridge.DefaultModel)
+	model := livebridge.DefaultModelFromEnvForBackend(clients.Backend())
 
 	addr := ":" + port
 	slog.Info("Whiteboard Architect backend listening", "url", "http://localhost"+addr, "model", model)

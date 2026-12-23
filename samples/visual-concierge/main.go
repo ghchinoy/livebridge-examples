@@ -33,8 +33,9 @@ When the user turns on their camera or shares their screen, describe concrete vi
 Whenever giving multi-step guidance, diagnostics, or inspection steps, call upsert_checklist so the user sees a live structured checklist alongside your spoken guidance.`
 
 var allowedModels = []string{
-	livebridge.DefaultModel,
-	"gemini-3.5-flash-lite-live-preview",
+	livebridge.ModelGemini38Live,
+	livebridge.ModelGeminiLive1,
+	livebridge.ModelGemini4Live,
 }
 
 func main() {
@@ -43,7 +44,7 @@ func main() {
 		log.Fatal(err)
 	}
 	port := envOr("PORT", "8091")
-	model := envOr("GEMINI_LIVE_MODEL", livebridge.DefaultModel)
+	model := livebridge.DefaultModelFromEnvForBackend(clients.Backend())
 
 	addr := ":" + port
 	slog.Info("Visual Concierge backend listening", "url", "http://localhost"+addr, "model", model)
