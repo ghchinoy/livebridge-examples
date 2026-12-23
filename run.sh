@@ -130,11 +130,18 @@ if [[ "${SAMPLE}" == "tone-director" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE
 fi
 
 PIDS=()
+kill_tree() {
+  local parent="$1"
+  local child
+  for child in $(pgrep -P "${parent}" 2>/dev/null || true); do
+    kill_tree "${child}"
+  done
+  kill "${parent}" 2>/dev/null || true
+}
 cleanup() {
   for pid in "${PIDS[@]:-}"; do
     if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
-      pkill -P "${pid}" 2>/dev/null || true
-      kill "${pid}" 2>/dev/null || true
+      kill_tree "${pid}"
     fi
   done
 }

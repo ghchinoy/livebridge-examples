@@ -16,6 +16,7 @@ Multi-framework external showcase and release-canary applications built on [`git
 >
 > - **[`ghchinoy/livebridge`](https://github.com/ghchinoy/livebridge)** owns the core Go & TypeScript libraries, the [Developer Guide](https://github.com/ghchinoy/livebridge/blob/main/docs/developers-guide.md), [Recipes](https://github.com/ghchinoy/livebridge/blob/main/docs/recipes.md), [Wire Protocol](https://github.com/ghchinoy/livebridge/blob/main/docs/wire-protocol.md), and 4 minimal CI-gated API unit recipes (`examples/01`–`04`).
 > - **[Gemini Live Studio (`GoogleCloudPlatform/generative-ai`)](https://github.com/GoogleCloudPlatform/generative-ai/tree/main/gemini/multimodal-live-api/gemini-live-studio)** is the full Google Cloud reference application (persona studio, custom avatar image synthesis, and WCAG-audited UI) where `livebridge`'s architecture originated.
+> - **[WebMCP × Gemini Live Studio (`ghchinoy/webmcp-live`)](https://github.com/ghchinoy/webmcp-live)** is a standalone deployed voice image studio ([webmcp-live.ghc.wtf](https://webmcp-live.ghc.wtf/)) exposing 17 `document.modelContext` tools (`ffmpeg.wasm` + Gemini image tiers) over `livebridge`.
 > - **`livebridge-examples` *(this repository)*** provides focused external domain applications across multiple UI frameworks (React 19, Lit 3, Vanilla TS, Zero-Node Go) plus a one-command switcher (`make use-local` / `make use-tarball` / `make use-npm`) for canary-testing `livebridge` releases.
 
 ## Contents
