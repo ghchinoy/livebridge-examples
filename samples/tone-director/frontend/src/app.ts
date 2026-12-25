@@ -122,10 +122,7 @@ export class ToneDirectorApp extends LustrousElement {
   private readonly live = new LiveSessionController(this, {
     mode: 'audio',
     onStateChange: () => this.syncCaptionTelemetry(),
-    onRmsLevel: (rms) => {
-      this.micRms = rms;
-      this.requestUpdate();
-    },
+    onRmsLevel: (rms) => this.updateMicLevelBar(rms),
     onWarning: (message) => {
       this.localError = message;
       this.requestUpdate();
@@ -150,6 +147,7 @@ export class ToneDirectorApp extends LustrousElement {
   private cooldownSec = 10;
 
   private micRms = 0;
+  private lastPaintedMicBar = -1;
   private sessionStartedAtMs: number | null = null;
   private recordedCaptionCount = 0;
   private sampleGeneration = 0;
@@ -195,9 +193,27 @@ export class ToneDirectorApp extends LustrousElement {
     }
   }
 
+  /**
+   * Updates the microphone level bar directly in the DOM so 20 Hz RMS callbacks
+   * never trigger full four-panel Lit re-renders (or run while muted).
+   */
+  private updateMicLevelBar(rms: number): void {
+    const effective = this.live.isRecording ? rms : 0;
+    this.micRms = effective;
+    const scaled = Math.round(Math.min(1, effective * 2.5) * 100) / 100;
+    if (scaled === this.lastPaintedMicBar) {
+      return;
+    }
+    this.lastPaintedMicBar = scaled;
+    const bar = this.renderRoot.querySelector<HTMLProgressElement>('#mic-level-bar');
+    if (bar) {
+      bar.value = scaled;
+    }
+  }
+
   private async startDuplexSession(): Promise<void> {
     this.localError = '';
-    this.live.session.lastWarning = '';
+    this.live.clearWarning();
     this.stopVisualHud();
 
     const preset = DUPLEX_PRESETS[this.selectedPreset];
@@ -745,6 +761,7 @@ export class ToneDirectorApp extends LustrousElement {
               <video
                 id="camera-preview"
                 class="preview-frame"
+                aria-label="Live webcam preview"
                 playsinline
                 autoplay
                 muted
@@ -798,12 +815,18 @@ export class ToneDirectorApp extends LustrousElement {
                 </lustrous-button>
               </lustrous-flex>
 
-              <lustrous-flex gap="xs" wrap="wrap">
+              <lustrous-flex
+                gap="xs"
+                wrap="wrap"
+                role="group"
+                aria-label="Fixture deck stages"
+              >
                 ${stages.map(
                   (stage, idx) => html`
                     <lustrous-button
                       size="xs"
                       variant=${idx === activeIdx ? 'primary' : 'tonal'}
+                      aria-pressed=${idx === activeIdx ? 'true' : 'false'}
                       @click=${() => {
                         this.fixtureDeck.stepTo(idx);
                         this.requestUpdate();
@@ -922,7 +945,7 @@ export class ToneDirectorApp extends LustrousElement {
   private renderDuplexAndCaptionsPanel() {
     const active = this.live.isConnected && !this.live.isTerminating;
     const caps = this.live.capabilities;
-    const warning = this.localError || this.live.session.lastWarning;
+    const warning = this.localError || this.live.lastWarning;
     const rows = this.live.rollingCaptions?.rows ?? [];
     const history = this.live.rollingCaptions?.history ?? [];
 
@@ -1056,8 +1079,9 @@ export class ToneDirectorApp extends LustrousElement {
           <lustrous-text variant="body-small" muted>Mic level</lustrous-text>
           <lustrous-flex-item grow="1" min-width="0">
             <progress
+              id="mic-level-bar"
               aria-label="Microphone level"
-              value=${Math.min(1, this.micRms * 2.5)}
+              .value=${Math.min(1, this.micRms * 2.5)}
               max="1"
             ></progress>
           </lustrous-flex-item>
@@ -1080,7 +1104,10 @@ export class ToneDirectorApp extends LustrousElement {
             background="surface-dim"
             border
             border-radius="l"
+            role="log"
+            aria-label="Rolling live captions"
             aria-live="polite"
+            aria-relevant="additions text"
           >
             <lustrous-flex direction="column" gap="xs">
               ${rows.length === 0
@@ -1119,6 +1146,10 @@ export class ToneDirectorApp extends LustrousElement {
             class="history-box"
             scrim="both"
             label="Committed transcript history"
+            role="log"
+            aria-label="Committed transcript history"
+            aria-live="polite"
+            aria-relevant="additions text"
             background="surface-dim"
             border
             border-radius="l"
@@ -1262,7 +1293,11 @@ export class ToneDirectorApp extends LustrousElement {
                 <img
                   class="hud-preview"
                   src=${this.lastHudPreviewUrl}
-                  alt=${this.lastHudCue?.title ?? 'Visual HUD preview'}
+                  alt=${this.lastHudCue
+                    ? `${this.lastHudCue.title}: ${this.lastHudCue.text}${
+                        this.lastHudCue.detail ? ` (${this.lastHudCue.detail})` : ''
+                      }`
+                    : 'Visual HUD preview'}
                 />
               `
             : html`

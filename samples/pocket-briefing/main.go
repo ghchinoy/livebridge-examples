@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net"
@@ -72,6 +73,7 @@ type memoPayload struct {
 
 const (
 	defaultMaxSessions   = 16
+	maxInboxFileBytes    = 64 << 10 // 64 KiB cap per watched inbox memo
 	envMemoWebhookSecret = "MEMO_WEBHOOK_SECRET"
 	memoWebhookHeader    = "X-Memo-Webhook-Secret"
 )
@@ -345,39 +347,58 @@ func watchInboxDirectory(ctx context.Context, dir string, alerts *livebridge.Ale
 }
 
 func scanInboxOnce(dir string, seen map[string]time.Time, publish bool, alerts *livebridge.AlertBus) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		name := entry.Name()
+		ext := strings.ToLower(filepath.Ext(name))
 		if ext != ".txt" && ext != ".md" {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil {
+		info, err := root.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		prev, exists := seen[entry.Name()]
+		prev, exists := seen[name]
 		if exists && !info.ModTime().After(prev) {
 			continue
 		}
-		seen[entry.Name()] = info.ModTime()
+		seen[name] = info.ModTime()
 		if !publish {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if info.Size() > maxInboxFileBytes {
+			slog.Warn("skipping oversized inbox memo", "file", name, "bytes", info.Size(), "max_bytes", maxInboxFileBytes)
+			continue
+		}
+		f, err := root.Open(name)
 		if err != nil {
 			continue
 		}
+		data, readErr := io.ReadAll(io.LimitReader(f, maxInboxFileBytes+1))
+		_ = f.Close()
+		if readErr != nil || len(data) > maxInboxFileBytes {
+			if len(data) > maxInboxFileBytes {
+				slog.Warn("skipping oversized inbox memo", "file", name, "max_bytes", maxInboxFileBytes)
+			}
+			continue
+		}
 		alerts.Publish(livebridge.Alert{
-			ID:        fmt.Sprintf("file-%s-%d", entry.Name(), info.ModTime().Unix()),
-			Source:    "inbox/" + entry.Name(),
+			ID:        fmt.Sprintf("file-%s-%d", name, info.ModTime().Unix()),
+			Source:    "inbox/" + name,
 			Type:      "inbox_file",
-			Title:     entry.Name(),
+			Title:     name,
 			Text:      string(data),
 			CreatedAt: time.Now().UTC(),
 		})

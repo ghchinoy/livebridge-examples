@@ -15,12 +15,17 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"sync"
 	"time"
 )
+
+// ErrSessionForbidden is returned when a caller attempts to observe or reset a
+// MoodStore session ID owned by another authenticated identity.
+var ErrSessionForbidden = errors.New("mood session owned by another caller")
 
 // Supported expression labels matching the Gemini Decisions 2 choice schema
 // and the frontend ExpressionLabel union.
@@ -160,6 +165,7 @@ type MoodSnapshot struct {
 }
 
 type sessionMoodState struct {
+	owner            string
 	activeState      string
 	pendingCandidate string
 	pendingStreak    int
@@ -200,6 +206,13 @@ func newMoodStoreWithLimits(maxSessions int, idleTTL time.Duration) *MoodStore {
 // Observe evaluates a single expression observation against sessionID's
 // hysteresis state machine and returns the resulting transition decision.
 func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation, cfg HysteresisConfig) TransitionResult {
+	res, _ := s.ObserveForOwner("", sessionID, now, obs, cfg)
+	return res
+}
+
+// ObserveForOwner evaluates an expression observation bound to owner, returning
+// ErrSessionForbidden if sessionID already belongs to a different owner.
+func (s *MoodStore) ObserveForOwner(owner, sessionID string, now time.Time, obs MoodObservation, cfg HysteresisConfig) (TransitionResult, error) {
 	cfg = cfg.Normalize()
 	if now.IsZero() {
 		now = time.Now()
@@ -216,8 +229,12 @@ func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation
 		if len(s.sessions) >= s.maxSessions {
 			s.evictOldestLocked()
 		}
-		st = &sessionMoodState{}
+		st = &sessionMoodState{owner: owner}
 		s.sessions[sessionID] = st
+	} else if st.owner != "" && owner != "" && st.owner != owner {
+		return TransitionResult{}, ErrSessionForbidden
+	} else if st.owner == "" && owner != "" {
+		st.owner = owner
 	}
 
 	st.lastSeen = now
@@ -229,7 +246,7 @@ func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation
 		return TransitionResult{
 			ActiveState:      st.activeState,
 			SuppressedReason: SuppressedLowFaceProb,
-		}
+		}, nil
 	}
 
 	candidate := strings.TrimSpace(obs.Expression)
@@ -239,7 +256,7 @@ func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation
 		return TransitionResult{
 			ActiveState:      st.activeState,
 			SuppressedReason: SuppressedLowConfidence,
-		}
+		}, nil
 	}
 
 	if candidate == st.activeState {
@@ -248,7 +265,7 @@ func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation
 		return TransitionResult{
 			ActiveState:      st.activeState,
 			SuppressedReason: SuppressedUnchanged,
-		}
+		}, nil
 	}
 
 	if st.pendingCandidate == candidate {
@@ -264,7 +281,7 @@ func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation
 			SuppressedReason: SuppressedHysteresisPending,
 			PendingCandidate: st.pendingCandidate,
 			PendingStreak:    st.pendingStreak,
-		}
+		}, nil
 	}
 
 	if !st.lastTransitionAt.IsZero() && cfg.CooldownMs > 0 {
@@ -275,7 +292,7 @@ func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation
 				SuppressedReason: SuppressedCooldownActive,
 				PendingCandidate: st.pendingCandidate,
 				PendingStreak:    st.pendingStreak,
-			}
+			}, nil
 		}
 	}
 
@@ -291,11 +308,17 @@ func (s *MoodStore) Observe(sessionID string, now time.Time, obs MoodObservation
 		Changed:       true,
 		ShouldEmitHud: true,
 		HudCue:        cloneCue(&cue),
-	}
+	}, nil
 }
 
 // Snapshot returns a copy of the latest conditioned mood state for sessionID.
 func (s *MoodStore) Snapshot(sessionID string) (MoodSnapshot, bool) {
+	return s.SnapshotForOwner("", sessionID)
+}
+
+// SnapshotForOwner returns the mood snapshot for sessionID only if it is owned
+// by owner (or unowned when owner is empty).
+func (s *MoodStore) SnapshotForOwner(owner, sessionID string) (MoodSnapshot, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -306,6 +329,41 @@ func (s *MoodStore) Snapshot(sessionID string) (MoodSnapshot, bool) {
 	if !ok {
 		return MoodSnapshot{}, false
 	}
+	if owner != "" && st.owner != owner {
+		return MoodSnapshot{}, false
+	}
+	return snapshotFromState(sessionID, st), true
+}
+
+// LatestSnapshotForOwner returns the most recently observed mood session
+// belonging strictly to owner (never leaking another caller's session).
+func (s *MoodStore) LatestSnapshotForOwner(owner string) (MoodSnapshot, bool) {
+	if s == nil {
+		return MoodSnapshot{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var (
+		bestID string
+		best   *sessionMoodState
+	)
+	for id, st := range s.sessions {
+		if owner != "" && st.owner != owner {
+			continue
+		}
+		if best == nil || st.lastSeen.After(best.lastSeen) || (st.lastSeen.Equal(best.lastSeen) && id > bestID) {
+			bestID = id
+			best = st
+		}
+	}
+	if best == nil {
+		return MoodSnapshot{}, false
+	}
+	return snapshotFromState(bestID, best), true
+}
+
+func snapshotFromState(sessionID string, st *sessionMoodState) MoodSnapshot {
 	return MoodSnapshot{
 		SessionID:            sessionID,
 		ActiveState:          st.activeState,
@@ -318,15 +376,29 @@ func (s *MoodStore) Snapshot(sessionID string) (MoodSnapshot, bool) {
 		LastObservedAt:       st.lastSeen,
 		LastTransitionAt:     st.lastTransitionAt,
 		Cue:                  cloneCue(st.lastCue),
-	}, true
+	}
 }
 
 // Reset removes all hysteresis state for sessionID.
 func (s *MoodStore) Reset(sessionID string) {
+	_ = s.ResetForOwner("", sessionID)
+}
+
+// ResetForOwner deletes sessionID only when owned by owner, returning
+// ErrSessionForbidden if owned by a different caller.
+func (s *MoodStore) ResetForOwner(owner, sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	st, ok := s.sessions[sessionID]
+	if !ok {
+		return nil
+	}
+	if owner != "" && st.owner != "" && st.owner != owner {
+		return ErrSessionForbidden
+	}
 	delete(s.sessions, sessionID)
+	return nil
 }
 
 func (s *MoodStore) ensureInitLocked() {

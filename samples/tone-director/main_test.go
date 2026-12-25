@@ -28,8 +28,25 @@ import (
 	"time"
 
 	"github.com/ghchinoy/livebridge"
+	"github.com/ghchinoy/livebridge/auth"
 	"github.com/ghchinoy/livebridge/interactions"
 )
+
+const testAuthHeader = "X-Test-User"
+
+func newTestUserGuard() *auth.ServerGuard {
+	userAuth := auth.AuthenticatorFunc(func(r *http.Request) (auth.Identity, error) {
+		sub := strings.TrimSpace(r.Header.Get(testAuthHeader))
+		if sub == "" {
+			return auth.Identity{}, auth.ErrUnauthenticated
+		}
+		return auth.Identity{Subject: sub, Provider: "test"}, nil
+	})
+	return auth.NewServerGuard(auth.ServerGuardConfig{
+		Authenticator:         userAuth,
+		MaxConcurrentSessions: defaultMaxConcurrentSessions,
+	})
+}
 
 const (
 	testServerAPIKey  = "test-tone-director-api-key-SECRET"
@@ -227,6 +244,7 @@ func newTestToneDirector(
 		DecisionsClient:    decClient,
 		MoodStore:          store,
 		OriginPolicy:       livebridge.NewOriginPolicy(""),
+		Guard:              newTestUserGuard(),
 		DefaultModel:       interactions.ModelDuplex,
 		DefaultVoice:       "Puck",
 		SessionSecret:      []byte("tone-director-test-secret-32bytes"),
@@ -248,11 +266,16 @@ func doJSONRequest(t *testing.T, h http.Handler, method, target string, body any
 	}
 	req := httptest.NewRequest(method, target, rdr)
 	req.Host = "localhost:8097"
+	req.Header.Set(testAuthHeader, "alice")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range headers {
-		req.Header.Set(k, v)
+		if v == "" {
+			req.Header.Del(k)
+		} else {
+			req.Header.Set(k, v)
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -447,6 +470,7 @@ func TestScoreSessionHappyPathAndValidation(t *testing.T) {
 	// Validation: malformed JSON -> 400.
 	req := httptest.NewRequest(http.MethodPost, "/api/decisions/score-session", strings.NewReader("{bad"))
 	req.Host = "localhost:8097"
+	req.Header.Set(testAuthHeader, "alice")
 	badJSON := httptest.NewRecorder()
 	h.ServeHTTP(badJSON, req)
 	if badJSON.Code != http.StatusBadRequest {
@@ -732,6 +756,131 @@ func TestPrivacyNoSensitiveLogging(t *testing.T) {
 	} {
 		if strings.Contains(logs, forbidden) {
 			t.Errorf("log output leaked sensitive substring %q", forbidden)
+		}
+	}
+}
+
+func TestToneDirector_AuthGuardHostGuardAndSessionOwnership(t *testing.T) {
+	decUp := newFakeDecisionsUpstream(t,
+		decisionExpressionPayload(0.96, ExpressionPuzzledHesitant, 0.91, 2.2, 0.85, 290),
+		decisionExpressionPayload(0.97, ExpressionPuzzledHesitant, 0.92, 2.1, 0.86, 295),
+	)
+	intUp := newFakeInteractionsUpstream(t)
+	h, store := newTestToneDirector(t, decUp, intUp, nil, nil)
+
+	// 1. Unauthenticated requests (even without Origin) are rejected with 401.
+	noAuth := map[string]string{testAuthHeader: ""}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodPost, "/api/live/duplex", map[string]any{"offerSdp": "v=0"}},
+		{http.MethodPost, "/api/decisions/expression", map[string]any{"sessionId": "s1", "imageBase64": testJPEGFrameB64}},
+		{http.MethodPost, "/api/decisions/score-session", map[string]any{"cueDirective": "Tone: Steady", "assistantUtterances": []string{"Hi"}}},
+		{http.MethodDelete, "/api/decisions/session/s1", nil},
+	} {
+		rec := doJSONRequest(t, h, tc.method, tc.path, tc.body, noAuth)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("unauthenticated %s %s status=%d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// 2. DNS-rebinding Host header is rejected with 421 Misdirected Request.
+	rebindReq := httptest.NewRequest(http.MethodPost, "/api/live/duplex", strings.NewReader(`{"offerSdp":"v=0"}`))
+	rebindReq.Host = "evil.example"
+	rebindReq.Header.Set(testAuthHeader, "alice")
+	rebindRec := httptest.NewRecorder()
+	h.ServeHTTP(rebindRec, rebindReq)
+	if rebindRec.Code != http.StatusMisdirectedRequest {
+		t.Errorf("DNS-rebound Host status=%d, want 421", rebindRec.Code)
+	}
+
+	// 3. Default loopback ServerGuard fails closed on non-loopback BIND_ADDR.
+	t.Setenv(auth.EnvIAPAudience, "")
+	t.Setenv(auth.EnvTicketHMACSecret, "")
+	t.Setenv(auth.EnvBindAddr, ":8097")
+	loopGuard, err := auth.NewServerGuardFromEnv()
+	if err != nil {
+		t.Fatalf("NewServerGuardFromEnv() failed: %v", err)
+	}
+	if _, err := loopGuard.ResolveBindAddr("8097"); err == nil {
+		t.Errorf("loopback ServerGuard unexpectedly allowed non-loopback BIND_ADDR=:8097")
+	}
+
+	// 4. Alice creates a mood session; Bob cannot read, overwrite, or reset it.
+	aliceHdr := map[string]string{testAuthHeader: "alice"}
+	bobHdr := map[string]string{testAuthHeader: "bob"}
+
+	for range 2 {
+		rec := doJSONRequest(t, h, http.MethodPost, "/api/decisions/expression", map[string]any{
+			"sessionId":   "alice-private-session",
+			"imageBase64": testJPEGFrameB64,
+		}, aliceHdr)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("alice expression status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	bobObs := doJSONRequest(t, h, http.MethodPost, "/api/decisions/expression", map[string]any{
+		"sessionId":   "alice-private-session",
+		"imageBase64": testJPEGFrameB64,
+	}, bobHdr)
+	if bobObs.Code != http.StatusForbidden {
+		t.Errorf("bob observing alice session status=%d, want 403", bobObs.Code)
+	}
+
+	bobDel := doJSONRequest(t, h, http.MethodDelete, "/api/decisions/session/alice-private-session", nil, bobHdr)
+	if bobDel.Code != http.StatusForbidden {
+		t.Errorf("bob deleting alice session status=%d, want 403", bobDel.Code)
+	}
+	if _, ok := store.Snapshot("alice-private-session"); !ok {
+		t.Errorf("alice session was unexpectedly deleted by bob")
+	}
+
+	// Bob creates his own WebRTC session and tries to read Alice's mood via get_listener_state
+	// (both empty args and explicit sessionId) -> must receive no_observation.
+	bobCreate := doJSONRequest(t, h, http.MethodPost, "/api/live/duplex", map[string]any{
+		"offerSdp":          "v=0 bob-offer",
+		"systemInstruction": "MALICIOUS_OVERRIDE_PROMPT",
+	}, bobHdr)
+	if bobCreate.Code != http.StatusOK {
+		t.Fatalf("bob POST /api/live/duplex status=%d body=%s", bobCreate.Code, bobCreate.Body.String())
+	}
+	intUp.mu.Lock()
+	bobSysInst, _ := intUp.createBody["system_instruction"].(string)
+	intUp.mu.Unlock()
+	if strings.Contains(bobSysInst, "MALICIOUS_OVERRIDE_PROMPT") {
+		t.Errorf("client systemInstruction override was not blocked")
+	}
+
+	var bobSession interactions.CreateSessionResponse
+	if err := json.Unmarshal(bobCreate.Body.Bytes(), &bobSession); err != nil {
+		t.Fatalf("decode bob CreateSessionResponse: %v", err)
+	}
+
+	for _, args := range []map[string]any{
+		{},
+		{"sessionId": "alice-private-session"},
+	} {
+		rec := doJSONRequest(t, h, http.MethodPost, "/api/live/duplex/tools", map[string]any{
+			"interactionId": bobSession.InteractionID,
+			"callId":        "call-bob-peek",
+			"name":          "get_listener_state",
+			"args":          args,
+		}, map[string]string{
+			testAuthHeader:             "bob",
+			interactions.SessionHeader: bobSession.SessionToken,
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("bob /tools status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var tr interactions.ToolResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
+			t.Fatalf("decode bob ToolResponse: %v", err)
+		}
+		if tr.Result["status"] != "no_observation" {
+			t.Errorf("bob get_listener_state(%+v) leaked alice session: %+v", args, tr.Result)
 		}
 	}
 }

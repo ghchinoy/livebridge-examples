@@ -433,3 +433,49 @@ func TestPocketBriefing_CORSPreflightOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestPocketBriefing_ScanInboxRejectsSymlinksAndOversizedFiles(t *testing.T) {
+	inboxDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	secretPath := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("OUTSIDE_SECRET_DATA"), 0o600); err != nil {
+		t.Fatalf("write outside secret: %v", err)
+	}
+	if err := os.Symlink(secretPath, filepath.Join(inboxDir, "escape.txt")); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+
+	oversized := bytes.Repeat([]byte("A"), maxInboxFileBytes+1024)
+	if err := os.WriteFile(filepath.Join(inboxDir, "huge.md"), oversized, 0o600); err != nil {
+		t.Fatalf("write oversized memo: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(inboxDir, "valid.md"), []byte("Quarterly summary ready."), 0o600); err != nil {
+		t.Fatalf("write valid memo: %v", err)
+	}
+
+	alerts := livebridge.NewAlertBus(8)
+	sub, unsub := alerts.Subscribe()
+	defer unsub()
+
+	seen := make(map[string]time.Time)
+	scanInboxOnce(inboxDir, seen, true, alerts)
+
+	var got []livebridge.Alert
+	for {
+		select {
+		case a := <-sub:
+			got = append(got, a)
+		default:
+			goto done
+		}
+	}
+done:
+	if len(got) != 1 {
+		t.Fatalf("scanInboxOnce published %d alerts (%+v), want exactly 1 (valid.md)", len(got), got)
+	}
+	if got[0].Title != "valid.md" || got[0].Text != "Quarterly summary ready." {
+		t.Errorf("published alert = %+v, want valid.md", got[0])
+	}
+}

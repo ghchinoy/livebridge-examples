@@ -30,13 +30,15 @@ import (
 	"time"
 
 	"github.com/ghchinoy/livebridge"
+	"github.com/ghchinoy/livebridge/auth"
 	"github.com/ghchinoy/livebridge/interactions"
 	"google.golang.org/genai"
 )
 
 const (
-	maxExpressionBodyBytes = 2 << 20   // 2 MiB for base64 JPEG + context + config
-	maxScoreBodyBytes      = 256 << 10 // 256 KiB for post-hoc utterance scoring
+	defaultMaxConcurrentSessions = 16
+	maxExpressionBodyBytes       = 2 << 20   // 2 MiB for base64 JPEG + context + config
+	maxScoreBodyBytes            = 256 << 10 // 256 KiB for post-hoc utterance scoring
 )
 
 const toneDirectorSystemInstruction = `You are a warm, articulate, full-duplex voice collaborator and presenter.
@@ -51,6 +53,7 @@ type serverConfig struct {
 	DecisionsClient    *DecisionsClient
 	MoodStore          *MoodStore
 	OriginPolicy       *livebridge.OriginPolicy
+	Guard              *auth.ServerGuard
 	DefaultModel       string
 	DefaultVoice       string
 	SessionSecret      []byte
@@ -103,6 +106,24 @@ func main() {
 	model := envOr("GEMINI_LIVE_MODEL", interactions.ModelDuplex)
 	voice := envOr("GEMINI_VOICE", "Puck")
 
+	devFrontend := strings.TrimSpace(os.Getenv(auth.EnvDevFrontendURL))
+	if devFrontend == "" {
+		if _, err := os.Stat("frontend/dist"); err != nil {
+			devFrontend = "http://localhost:5186"
+		}
+	}
+	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
+		MaxConcurrentSessions: defaultMaxConcurrentSessions,
+		DevFrontendURL:        devFrontend,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	addr, err := guard.ResolveBindAddr(port)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -117,14 +138,17 @@ func main() {
 		}),
 		MoodStore:    NewMoodStore(),
 		OriginPolicy: livebridge.NewOriginPolicyFromEnv(),
+		Guard:        guard,
 		DefaultModel: model,
 		DefaultVoice: voice,
 		Logger:       slog.Default(),
 	})
 
-	addr := ":" + port
+	guard.PrintStartupNotice(os.Stderr, "Tone Director", addr)
 	slog.Info("Tone Director listening",
-		"url", "http://localhost"+addr,
+		"url", auth.LocalBaseURL(addr),
+		"addr", addr,
+		"auth", guard.Mode(),
 		"model", model,
 		"voice", voice,
 	)
@@ -151,6 +175,12 @@ func newToneDirectorHandler(cfg serverConfig) http.Handler {
 	origins := cfg.OriginPolicy
 	if origins == nil {
 		origins = livebridge.NewOriginPolicyFromEnv()
+	}
+	guard := cfg.Guard
+	if guard == nil {
+		guard = auth.NewServerGuard(auth.ServerGuardConfig{
+			MaxConcurrentSessions: defaultMaxConcurrentSessions,
+		})
 	}
 	store := cfg.MoodStore
 	if store == nil {
@@ -191,7 +221,7 @@ func newToneDirectorHandler(cfg serverConfig) http.Handler {
 		Duplex: duplex,
 		ClientOverridePolicy: livebridge.ClientOverridePolicy{
 			AllowVoiceAndLanguage:  true,
-			AllowSystemInstruction: true,
+			AllowSystemInstruction: false,
 			AllowThinking:          true,
 		},
 		ClientDuplexPolicy: interactions.ClientDuplexPolicy{
@@ -215,17 +245,47 @@ func newToneDirectorHandler(cfg serverConfig) http.Handler {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/live/duplex", webrtcHandler)
-	mux.Handle("/api/live/duplex/", webrtcHandler)
-	mux.HandleFunc("/api/decisions/expression", withOriginAndMethod(origins, http.MethodPost, srv.handleExpression))
-	mux.HandleFunc("/api/decisions/score-session", withOriginAndMethod(origins, http.MethodPost, srv.handleScoreSession))
-	mux.HandleFunc("/api/decisions/session/{id}", withOriginAndMethod(origins, http.MethodDelete, srv.handleResetSession))
+	guard.MountAuthRoutes(mux)
+	protectedDuplex := withOriginGate(origins, guard.RateLimiter().Middleware(guard.ProtectHTTP(webrtcHandler)))
+	mux.Handle("/api/live/duplex", protectedDuplex)
+	mux.Handle("/api/live/duplex/", protectedDuplex)
+	mux.HandleFunc("/api/decisions/expression", withOriginAndMethod(origins, http.MethodPost, guard.ProtectHTTP(http.HandlerFunc(srv.handleExpression)).ServeHTTP))
+	mux.HandleFunc("/api/decisions/score-session", withOriginAndMethod(origins, http.MethodPost, guard.ProtectHTTP(http.HandlerFunc(srv.handleScoreSession)).ServeHTTP))
+	mux.HandleFunc("/api/decisions/session/{id}", withOriginAndMethod(origins, http.MethodDelete, guard.ProtectHTTP(http.HandlerFunc(srv.handleResetSession)).ServeHTTP))
 
 	if _, err := os.Stat("frontend/dist"); err == nil {
-		mux.Handle("/", http.FileServer(http.Dir("frontend/dist")))
+		mux.Handle("/", guard.ProtectHTTP(http.FileServer(http.Dir("frontend/dist"))))
 	}
 
-	return livebridge.WebmcpHeaders(livebridge.NewWebmcpHeadersFromEnv(), mux)
+	return guard.GuardMux(livebridge.WebmcpHeaders(livebridge.NewWebmcpHeadersFromEnv(), mux))
+}
+
+func sessionOwnerFromContext(ctx context.Context) string {
+	id, ok := auth.IdentityFromContext(ctx)
+	if !ok || strings.TrimSpace(id.Subject) == "" {
+		return ""
+	}
+	return id.Provider + ":" + id.Subject
+}
+
+func withOriginGate(origins *livebridge.OriginPolicy, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !origins.Allows(r) {
+			writeJSONError(w, http.StatusForbidden, "origin not allowed")
+			return
+		}
+		if r.Method == http.MethodOptions {
+			if origin := r.Header.Get("Origin"); origin != "" {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Methods", "POST, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, Authorization, "+interactions.SessionHeader)
+				w.Header().Add("Vary", "Origin")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func buildToneDirectorRegistry(store *MoodStore) *livebridge.FuncRegistry {
@@ -244,7 +304,8 @@ func buildToneDirectorRegistry(store *MoodStore) *livebridge.FuncRegistry {
 				},
 			},
 		},
-		func(_ context.Context, args map[string]any) (map[string]any, error) {
+		func(ctx context.Context, args map[string]any) (map[string]any, error) {
+			owner := sessionOwnerFromContext(ctx)
 			sessionID, _ := args["sessionId"].(string)
 			sessionID = strings.TrimSpace(sessionID)
 
@@ -253,9 +314,9 @@ func buildToneDirectorRegistry(store *MoodStore) *livebridge.FuncRegistry {
 				ok   bool
 			)
 			if sessionID != "" {
-				snap, ok = store.Snapshot(sessionID)
+				snap, ok = store.SnapshotForOwner(owner, sessionID)
 			} else {
-				snap, ok = latestMoodSnapshot(store)
+				snap, ok = store.LatestSnapshotForOwner(owner)
 			}
 			if !ok {
 				return map[string]any{
@@ -266,41 +327,6 @@ func buildToneDirectorRegistry(store *MoodStore) *livebridge.FuncRegistry {
 		},
 	)
 	return reg
-}
-
-func latestMoodSnapshot(store *MoodStore) (MoodSnapshot, bool) {
-	if store == nil {
-		return MoodSnapshot{}, false
-	}
-	store.mu.RLock()
-	defer store.mu.RUnlock()
-
-	var (
-		bestID string
-		best   *sessionMoodState
-	)
-	for id, st := range store.sessions {
-		if best == nil || st.lastSeen.After(best.lastSeen) || (st.lastSeen.Equal(best.lastSeen) && id > bestID) {
-			bestID = id
-			best = st
-		}
-	}
-	if best == nil {
-		return MoodSnapshot{}, false
-	}
-	return MoodSnapshot{
-		SessionID:            bestID,
-		ActiveState:          best.activeState,
-		PendingCandidate:     best.pendingCandidate,
-		PendingStreak:        best.pendingStreak,
-		FaceVisible:          best.lastObs.FaceVisible,
-		ExpressionConfidence: best.lastObs.ExpressionConfidence,
-		Engagement:           best.lastObs.Engagement,
-		NeedsPaceSlowdown:    best.lastObs.NeedsPaceSlowdown,
-		LastObservedAt:       best.lastSeen,
-		LastTransitionAt:     best.lastTransitionAt,
-		Cue:                  cloneCue(best.lastCue),
-	}, true
 }
 
 func moodSnapshotToMap(snap MoodSnapshot) map[string]any {
@@ -379,7 +405,12 @@ func (s *toneDirectorServer) handleExpression(w http.ResponseWriter, r *http.Req
 		Engagement:           eval.Engagement,
 		NeedsPaceSlowdown:    eval.NeedsPaceSlowdown,
 	}
-	transition := s.moodStore.Observe(sessionID, s.now().UTC(), obs, cfg)
+	owner := sessionOwnerFromContext(r.Context())
+	transition, err := s.moodStore.ObserveForOwner(owner, sessionID, s.now().UTC(), obs, cfg)
+	if errors.Is(err, ErrSessionForbidden) {
+		writeJSONError(w, http.StatusForbidden, "session belongs to another user")
+		return
+	}
 
 	s.logger.Debug("expression decision evaluated",
 		"latency_ms", eval.LatencyMs,
@@ -452,7 +483,10 @@ func (s *toneDirectorServer) handleResetSession(w http.ResponseWriter, r *http.R
 		writeJSONError(w, http.StatusBadRequest, "session id is required")
 		return
 	}
-	s.moodStore.Reset(id)
+	if err := s.moodStore.ResetForOwner(sessionOwnerFromContext(r.Context()), id); errors.Is(err, ErrSessionForbidden) {
+		writeJSONError(w, http.StatusForbidden, "session belongs to another user")
+		return
+	}
 	s.logger.Debug("reset mood session", "session_id_len", len(id))
 	w.WriteHeader(http.StatusNoContent)
 }
