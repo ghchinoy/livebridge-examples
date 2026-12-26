@@ -48,8 +48,11 @@ func main() {
 	port := envOr("PORT", "8092")
 	model := livebridge.DefaultModelFromEnvForBackend(clients.Backend())
 
-	addr := ":" + port
-	slog.Info("Whiteboard Architect backend listening", "url", "http://localhost"+addr, "model", model)
+	// Bind to loopback by default so billable Gemini Live sessions are not exposed on
+	// your LAN during local dev; wrap with auth.ServerGuard (livebridge/auth) for
+	// deployed or multi-user servers (IAP/ticket auth, rate limits, and session caps).
+	addr := envOr("BIND_ADDR", "127.0.0.1") + ":" + port
+	slog.Info("Whiteboard Architect backend listening", "url", "http://"+addr, "model", model)
 	log.Fatal(livebridge.NewHTTPServer(addr, newWhiteboardMux(clients, model)).ListenAndServe())
 }
 

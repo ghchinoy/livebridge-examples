@@ -40,8 +40,11 @@ func main() {
 	port := envOr("PORT", "8093")
 	model := livebridge.DefaultModelFromEnvForBackend(clients.Backend())
 
-	addr := ":" + port
-	slog.Info("Bilingual Coach backend listening", "url", "http://localhost"+addr, "model", model)
+	// Bind to loopback by default so billable Gemini Live sessions are not exposed on
+	// your LAN during local dev; wrap with auth.ServerGuard (livebridge/auth) for
+	// deployed or multi-user servers (IAP/ticket auth, rate limits, and session caps).
+	addr := envOr("BIND_ADDR", "127.0.0.1") + ":" + port
+	slog.Info("Bilingual Coach backend listening", "url", "http://"+addr, "model", model)
 	log.Fatal(livebridge.NewHTTPServer(addr, newCoachMux(clients, model)).ListenAndServe())
 }
 
