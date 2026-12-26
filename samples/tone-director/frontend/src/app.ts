@@ -777,7 +777,7 @@ export class ToneDirectorApp extends LustrousElement {
                     void this.toggleLocalCamera();
                   }}
                 >
-                  ${cameraRunning ? 'Stop Webcam' : 'Start Webcam'}
+                  Webcam
                 </lustrous-togglable-button>
               </lustrous-flex>
             `
@@ -823,17 +823,17 @@ export class ToneDirectorApp extends LustrousElement {
               >
                 ${stages.map(
                   (stage, idx) => html`
-                    <lustrous-button
+                    <lustrous-togglable-button
                       size="xs"
-                      variant=${idx === activeIdx ? 'primary' : 'tonal'}
-                      aria-pressed=${idx === activeIdx ? 'true' : 'false'}
-                      @click=${() => {
+                      .selected=${idx === activeIdx}
+                      @lustrous-change=${(e: Event) => {
+                        e.preventDefault();
                         this.fixtureDeck.stepTo(idx);
                         this.requestUpdate();
                       }}
                     >
                       ${stage.offsetSec}s ${stage.title.split(' ')[0]}
-                    </lustrous-button>
+                    </lustrous-togglable-button>
                   `,
                 )}
               </lustrous-flex>
@@ -1023,7 +1023,9 @@ export class ToneDirectorApp extends LustrousElement {
             variant="accent"
             size="s"
             icon="play"
-            ?disabled=${this.live.isConnected || this.live.isTerminating}
+            ?disabled=${this.live.isConnecting ||
+            this.live.isConnected ||
+            this.live.isTerminating}
             @click=${() => void this.startDuplexSession()}
           >
             Start Duplex
@@ -1039,7 +1041,7 @@ export class ToneDirectorApp extends LustrousElement {
               void this.live.toggleMic();
             }}
           >
-            ${this.live.isRecording ? 'Mute Mic' : 'Unmute Mic'}
+            Microphone
           </lustrous-togglable-button>
 
           <lustrous-togglable-button
@@ -1052,7 +1054,7 @@ export class ToneDirectorApp extends LustrousElement {
               this.live.toggleMute();
             }}
           >
-            ${this.live.isMuted ? 'Unmute Speaker' : 'Mute Speaker'}
+            Speaker Audio
           </lustrous-togglable-button>
 
           <lustrous-button

@@ -140,6 +140,7 @@ function CoachApp() {
   const {
     session,
     status,
+    isConnecting,
     isConnected,
     isTerminating,
     isRecording,
@@ -174,7 +175,7 @@ function CoachApp() {
   const statusTone = active ? 'positive' : isTerminating ? 'warning' : 'default';
 
   const handleStart = async () => {
-    session.lastWarning = '';
+    session.clearWarning();
     setRubrics([]);
     await session.connect({
       mode,
@@ -212,22 +213,25 @@ function CoachApp() {
   };
 
   return (
-    <lustrous-flex
-      direction="column"
-      gap="l"
-      padding="l"
-      mobile-padding="m"
-      max-width="1240"
-      margin-inline="auto"
-    >
-      <lustrous-flex align="center" justify="space-between" gap="m" wrap="wrap">
-        <lustrous-flex align="center" gap="s" wrap="wrap">
-          <lustrous-text variant="headline-medium" heading="1">
-            Bilingual &amp; Interview Coach
-          </lustrous-text>
-          <lustrous-badge tone="cobalt">React 19</lustrous-badge>
-          <lustrous-badge tone={statusTone}>{status}</lustrous-badge>
-        </lustrous-flex>
+    <main>
+      <lustrous-flex
+        direction="column"
+        gap="l"
+        padding="l"
+        mobile-padding="m"
+        max-width="1240"
+        margin-inline="auto"
+      >
+        <lustrous-flex align="center" justify="space-between" gap="m" wrap="wrap">
+          <lustrous-flex align="center" gap="s" wrap="wrap">
+            <lustrous-text variant="headline-medium" heading="1">
+              Bilingual &amp; Interview Coach
+            </lustrous-text>
+            <lustrous-badge tone="cobalt">React 19</lustrous-badge>
+            <lustrous-badge tone={statusTone} role="status" aria-live="polite">
+              {status}
+            </lustrous-badge>
+          </lustrous-flex>
 
         <lustrous-segmented-control
           size="s"
@@ -296,6 +300,7 @@ function CoachApp() {
               variant="warning"
               icon="warning"
               layout="row"
+              role="alert"
               description={lastWarning}
             />
           )}
@@ -325,7 +330,7 @@ function CoachApp() {
               variant="accent"
               size="s"
               icon="play"
-              disabled={isConnected || isTerminating}
+              disabled={isConnecting || isConnected || isTerminating}
               onClick={() => void handleStart()}
             >
               Start Practice
@@ -340,7 +345,7 @@ function CoachApp() {
                 void session.toggleMic();
               }}
             >
-              {isRecording ? 'Mute Mic' : 'Unmute Mic'}
+              Microphone
             </lustrous-togglable-button>
             <lustrous-button
               variant="outline"
@@ -368,6 +373,7 @@ function CoachApp() {
               <video
                 ref={videoRef}
                 className="avatar-video"
+                aria-label="Live talking avatar video"
                 playsInline
               />
             </lustrous-box>
@@ -418,7 +424,14 @@ function CoachApp() {
                     </lustrous-text>
                     <lustrous-prose-text
                       variant={item.type === 'tool' ? 'code' : 'body-medium'}
-                      language={scenario.languageCode}
+                      lang={
+                        item.type !== 'tool' && scenario.languageCode !== 'en-US'
+                          ? scenario.languageCode
+                          : undefined
+                      }
+                      language={
+                        item.type !== 'tool' ? scenario.languageCode : undefined
+                      }
                     >
                       {item.text}
                     </lustrous-prose-text>
@@ -473,7 +486,15 @@ function CoachApp() {
 
           <lustrous-flex wrap="wrap" gap="xs">
             {scenario.phrases.map((p) => (
-              <lustrous-badge key={p} tone="teal">
+              <lustrous-badge
+                key={p}
+                tone="teal"
+                lang={
+                  scenario.languageCode !== 'en-US'
+                    ? scenario.languageCode
+                    : undefined
+                }
+              >
                 {p}
               </lustrous-badge>
             ))}
@@ -505,12 +526,25 @@ function CoachApp() {
                     </lustrous-flex>
                     <lustrous-prose-text
                       variant="body-medium"
+                      lang={
+                        scenario.languageCode !== 'en-US'
+                          ? scenario.languageCode
+                          : undefined
+                      }
                       language={scenario.languageCode}
                     >
                       {r.betterPhrasing}
                     </lustrous-prose-text>
                     {r.vocabTip && (
-                      <lustrous-text variant="body-small" muted>
+                      <lustrous-text
+                        variant="body-small"
+                        muted
+                        lang={
+                          scenario.languageCode !== 'en-US'
+                            ? scenario.languageCode
+                            : undefined
+                        }
+                      >
                         Tip: {r.vocabTip}
                       </lustrous-text>
                     )}
@@ -521,7 +555,8 @@ function CoachApp() {
           )}
         </lustrous-flex>
       </div>
-    </lustrous-flex>
+      </lustrous-flex>
+    </main>
   );
 }
 

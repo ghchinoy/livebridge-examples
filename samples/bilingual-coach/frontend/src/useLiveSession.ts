@@ -27,6 +27,7 @@ import {
 
 export interface LiveSessionSnapshot {
   status: string;
+  isConnecting: boolean;
   isConnected: boolean;
   isTerminating: boolean;
   isRecording: boolean;
@@ -91,6 +92,7 @@ export function useMicLevel(session: LiveSession): number {
 function readSnapshot(s: LiveSession): LiveSessionSnapshot {
   return {
     status: s.status,
+    isConnecting: s.isConnecting,
     isConnected: s.isConnected,
     isTerminating: s.isTerminating,
     isRecording: s.isRecording,

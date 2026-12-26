@@ -71,22 +71,23 @@
     </style>
   </head>
   <body>
-    <lustrous-flex
-      direction="column"
-      gap="l"
-      padding="l"
-      mobile-padding="m"
-      max-width="1240"
-      margin-inline="auto"
-    >
-      <lustrous-flex align="center" justify="space-between" gap="m" wrap="wrap">
-        <lustrous-flex align="center" gap="s" wrap="wrap">
-          <lustrous-text variant="headline-medium" heading="1">
-            Whiteboard Architect
-          </lustrous-text>
-          <lustrous-badge tone="cobalt">Vanilla TS</lustrous-badge>
-          <lustrous-badge id="status" tone="default">Idle</lustrous-badge>
-        </lustrous-flex>
+    <main>
+      <lustrous-flex
+        direction="column"
+        gap="l"
+        padding="l"
+        mobile-padding="m"
+        max-width="1240"
+        margin-inline="auto"
+      >
+        <lustrous-flex align="center" justify="space-between" gap="m" wrap="wrap">
+          <lustrous-flex align="center" gap="s" wrap="wrap">
+            <lustrous-text variant="headline-medium" heading="1">
+              Whiteboard Architect
+            </lustrous-text>
+            <lustrous-badge tone="cobalt">Vanilla TS</lustrous-badge>
+            <lustrous-badge id="status" tone="default" role="status" aria-live="polite">Idle</lustrous-badge>
+          </lustrous-flex>
         <lustrous-segmented-control
           id="theme-toggle"
           size="s"
@@ -112,8 +113,16 @@
               Clear Ink &amp; Nodes
             </lustrous-button>
           </lustrous-flex>
-          <canvas id="board" width="640" height="400"></canvas>
-          <lustrous-text id="timing" variant="body-small" muted>
+          <canvas
+            id="board"
+            width="640"
+            height="400"
+            role="img"
+            aria-label="Shared architecture whiteboard canvas; sketch with pointer or describe nodes by voice"
+          >
+            Interactive architecture whiteboard canvas. Use voice or the prompt box to add, connect, highlight, or clear diagram nodes.
+          </canvas>
+          <lustrous-text id="timing" variant="body-small" muted role="status" aria-live="polite">
             Draw on the canvas with your mouse—each stroke sends a live JPEG snapshot to Gemini.
           </lustrous-text>
         </lustrous-flex>
@@ -135,15 +144,16 @@
             variant="warning"
             icon="warning"
             layout="row"
+            role="alert"
             hidden
           ></lustrous-banner>
-          <canvas id="spectrum" width="380" height="44"></canvas>
+          <canvas id="spectrum" width="380" height="44" role="img" aria-label="Live audio playback spectrum"></canvas>
           <lustrous-flex wrap="wrap" gap="s" align="center">
             <lustrous-button id="start-btn" variant="accent" size="s" icon="play">
               Connect Architect
             </lustrous-button>
             <lustrous-togglable-button id="mic-btn" size="s" icon="micOff" disabled>
-              Unmute Mic
+              Microphone
             </lustrous-togglable-button>
             <lustrous-togglable-button id="mute-btn" size="s" icon="volumeUp" disabled>
               Mute Speaker
@@ -188,7 +198,8 @@
           </lustrous-flex>
         </lustrous-flex>
       </div>
-    </lustrous-flex>
+      </lustrous-flex>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

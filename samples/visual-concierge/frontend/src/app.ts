@@ -318,6 +318,7 @@ export class VisualConciergeApp extends LustrousElement {
                   variant="warning"
                   icon="warning"
                   layout="row"
+                  role="alert"
                   description=${warning}
                 ></lustrous-banner>`
               : nothing}
@@ -327,7 +328,9 @@ export class VisualConciergeApp extends LustrousElement {
                 variant="accent"
                 size="s"
                 icon="play"
-                ?disabled=${this.live.isConnected || this.live.isTerminating}
+                ?disabled=${this.live.isConnecting ||
+                this.live.isConnected ||
+                this.live.isTerminating}
                 @click=${() => void this.startSession()}
               >
                 Start Concierge
@@ -342,7 +345,7 @@ export class VisualConciergeApp extends LustrousElement {
                   void this.live.toggleMic();
                 }}
               >
-                ${this.live.isRecording ? 'Mute Mic' : 'Unmute Mic'}
+                Microphone
               </lustrous-togglable-button>
               <lustrous-togglable-button
                 size="s"
@@ -356,7 +359,7 @@ export class VisualConciergeApp extends LustrousElement {
                   );
                 }}
               >
-                ${this.live.isCameraActive ? 'Stop Camera' : '1 FPS Camera'}
+                1 FPS Camera
               </lustrous-togglable-button>
               <lustrous-togglable-button
                 size="s"
@@ -370,9 +373,7 @@ export class VisualConciergeApp extends LustrousElement {
                   );
                 }}
               >
-                ${this.live.isScreenShareActive
-                  ? 'Stop Screen'
-                  : '1 FPS Screen'}
+                1 FPS Screen
               </lustrous-togglable-button>
               <lustrous-button
                 variant="outline"

@@ -325,6 +325,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                   variant="warning"
                   icon="warning"
                   layout="row"
+                  role="alert"
                   description=${warning}
                 ></lustrous-banner>`
               : nothing}
@@ -334,7 +335,9 @@ export class AntigravityVoiceDesk extends LustrousElement {
                 variant="accent"
                 size="s"
                 icon="play"
-                ?disabled=${this.live.isConnected || this.live.isTerminating}
+                ?disabled=${this.live.isConnecting ||
+                this.live.isConnected ||
+                this.live.isTerminating}
                 @click=${() => void this.startSession()}
               >
                 Connect Copilot
@@ -349,7 +352,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                   void this.live.toggleMic();
                 }}
               >
-                ${this.live.isRecording ? 'Mute Mic' : 'Unmute Mic'}
+                Microphone
               </lustrous-togglable-button>
               <lustrous-button
                 variant="outline"
@@ -368,13 +371,14 @@ export class AntigravityVoiceDesk extends LustrousElement {
                 size="xs"
                 shape="pill"
                 icon="terminal"
+                title="Plot prime gaps in Python to workspace/primes.png"
                 ?disabled=${!active}
                 @click=${() =>
                   this.sendChip(
                     'Use the sandbox to compute the first 35 prime gaps in Python, save a matplotlib chart to workspace/primes.png, and summarize what you see.',
                   )}
               >
-                Plot prime gaps in Python &rarr; workspace/primes.png
+                Plot prime gaps (Python)
               </lustrous-button>
             </lustrous-flex>
 

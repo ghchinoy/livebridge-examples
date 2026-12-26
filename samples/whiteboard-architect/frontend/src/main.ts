@@ -132,7 +132,7 @@ function boundedText(
   return s;
 }
 
-function renderBoardAndSnapshot(): string {
+function renderBoard(): void {
   const c = activePalette();
   boardCtx.fillStyle = c.surfaceDim;
   boardCtx.fillRect(0, 0, board.width, board.height);
@@ -201,7 +201,23 @@ function renderBoardAndSnapshot(): string {
     }
     boardCtx.stroke();
   }
+}
 
+let boardRafId: number | null = null;
+function scheduleBoardRender(): void {
+  if (boardRafId !== null) return;
+  boardRafId = requestAnimationFrame(() => {
+    boardRafId = null;
+    renderBoard();
+  });
+}
+
+function renderBoardAndSnapshot(): string {
+  if (boardRafId !== null) {
+    cancelAnimationFrame(boardRafId);
+    boardRafId = null;
+  }
+  renderBoard();
   return board.toDataURL('image/jpeg', 0.82);
 }
 
@@ -477,13 +493,13 @@ board.addEventListener('pointerdown', (e) => {
   board.setPointerCapture(e.pointerId);
   activeStroke = [canvasCoords(e)];
   strokes.push(activeStroke);
-  renderBoardAndSnapshot();
+  scheduleBoardRender();
 });
 
 board.addEventListener('pointermove', (e) => {
   if (!activeStroke) return;
   activeStroke.push(canvasCoords(e));
-  renderBoardAndSnapshot();
+  scheduleBoardRender();
 });
 
 board.addEventListener('pointerup', () => {
@@ -493,7 +509,7 @@ board.addEventListener('pointerup', () => {
   const dataUrl = renderBoardAndSnapshot();
   if (session.isConnected) {
     const b64 = dataUrl.split(',')[1];
-    if (b64) session.socket.sendVideoFrame(b64);
+    if (b64) session.sendVideoFrame(b64);
   }
 });
 
@@ -529,7 +545,7 @@ themeToggle.addEventListener('lustrous-change', (ev) => {
     'system') as LustrousThemePreference;
   setLustrousTheme(pref, { storageKey: THEME_STORAGE_KEY });
   refreshPalette();
-  renderBoardAndSnapshot();
+  renderBoard();
   spectrumController?.onThemeChange();
 });
 
@@ -537,11 +553,11 @@ window
   .matchMedia('(prefers-color-scheme: dark)')
   .addEventListener('change', () => {
     refreshPalette();
-    renderBoardAndSnapshot();
+    renderBoard();
     spectrumController?.onThemeChange();
   });
 
-renderBoardAndSnapshot();
+renderBoard();
 spectrumController.paintIdle();
 
 const statusBadge = $<LustrousBadge>('status');
@@ -567,16 +583,17 @@ session.addEventListener('change', () => {
   warningBanner.hidden = !session.lastWarning;
   warningBanner.description = session.lastWarning;
 
-  startBtn.disabled = session.isConnected || session.isTerminating;
+  startBtn.disabled =
+    session.isConnecting || session.isConnected || session.isTerminating;
   micBtn.disabled = !active;
   micBtn.selected = session.isRecording;
   micBtn.icon = session.isRecording ? 'mic' : 'micOff';
-  micBtn.textContent = session.isRecording ? 'Mute Mic' : 'Unmute Mic';
+  micBtn.textContent = 'Microphone';
 
   muteBtn.disabled = !active;
   muteBtn.selected = session.isMuted;
   muteBtn.icon = session.isMuted ? 'volumeOff' : 'volumeUp';
-  muteBtn.textContent = session.isMuted ? 'Unmute Speaker' : 'Mute Speaker';
+  muteBtn.textContent = 'Mute Speaker';
 
   endBtn.disabled = !active;
   sendBtn.disabled = !active;
@@ -617,7 +634,7 @@ session.addEventListener('change', () => {
 });
 
 startBtn.addEventListener('click', () => {
-  session.lastWarning = '';
+  session.clearWarning();
   void session.connect({
     endpoint: '/ws/live',
     advertisePageTools: true,
@@ -644,7 +661,7 @@ $('clear-btn').addEventListener('click', () => {
   edges.length = 0;
   strokes.length = 0;
   revision++;
-  renderBoardAndSnapshot();
+  renderBoard();
 });
 
 function submitPrompt(): void {

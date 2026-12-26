@@ -40,6 +40,7 @@ export interface SpectrumControllerOptions {
   isPlaying: () => boolean;
   isMuted: () => boolean;
   isHidden?: () => boolean;
+  isReducedMotion?: () => boolean;
   requestFrame?: (cb: FrameRequestCallback) => number;
   cancelFrame?: (id: number) => void;
 }
@@ -60,6 +61,12 @@ export function createSpectrumController(
   opts: SpectrumControllerOptions,
 ): SpectrumController {
   const isHidden = opts.isHidden ?? (() => document.hidden);
+  const isReducedMotion =
+    opts.isReducedMotion ??
+    (() =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const requestFrame =
     opts.requestFrame ?? ((cb: FrameRequestCallback) => requestAnimationFrame(cb));
   const cancelFrame =
@@ -76,7 +83,7 @@ export function createSpectrumController(
 
   function drawSpectrum(): void {
     spectrumRafId = null;
-    if (isHidden()) {
+    if (isHidden() || isReducedMotion()) {
       paintIdle();
       return;
     }
@@ -107,7 +114,7 @@ export function createSpectrumController(
   }
 
   function start(): void {
-    if (spectrumRafId !== null || isHidden()) return;
+    if (spectrumRafId !== null || isHidden() || isReducedMotion()) return;
     if (!opts.getAnalyser()) return;
     spectrumRafId = requestFrame(drawSpectrum);
   }
