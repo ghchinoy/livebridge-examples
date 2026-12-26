@@ -152,12 +152,12 @@ function CoachApp() {
   const [mode, setMode] = useState<LiveSessionMode>('audio');
   const [avatarPreset, setAvatarPreset] = useState('Kira');
   const [silenceMs, setSilenceMs] = useState(1100);
-  const [prompt, setPrompt] = useState('');
   const [rubrics, setRubrics] = useState<RubricEntry[]>([]);
   const [themePref, setThemePref] = useState<LustrousThemePreference>(() =>
     readLustrousThemePreference(THEME_STORAGE_KEY, 'system'),
   );
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const promptInputRef = useRef<LustrousTextInput | null>(null);
   const transcriptBoxRef = useRef<LustrousScrollableBox | null>(null);
 
   useEffect(() => {
@@ -209,7 +209,11 @@ function CoachApp() {
   };
 
   const sendPrompt = () => {
-    if (session.sendText(prompt)) setPrompt('');
+    const input = promptInputRef.current;
+    if (!input) return;
+    if (session.sendText(input.value)) {
+      input.value = '';
+    }
   };
 
   return (
@@ -444,14 +448,11 @@ function CoachApp() {
           <lustrous-flex gap="s" align="center">
             <lustrous-flex-item grow="1" min-width="0">
               <lustrous-text-input
+                ref={promptInputRef}
                 size="s"
                 aria-label="Reply in target language"
-                value={prompt}
                 placeholder="Or type a response in the target language..."
                 disabled={!active}
-                onInput={(e) =>
-                  setPrompt((e.currentTarget as LustrousTextInput).value)
-                }
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();

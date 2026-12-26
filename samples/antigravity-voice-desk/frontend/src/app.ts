@@ -143,15 +143,14 @@ export class AntigravityVoiceDesk extends LustrousElement {
   }
 
   private sendPrompt(): void {
-    if (this.live.sendText(this.promptDraft)) {
-      this.promptDraft = '';
-      this.requestUpdate();
+    const input = this.renderRoot.querySelector<HTMLInputElement>('#prompt');
+    if (input && this.live.sendText(input.value)) {
+      input.value = '';
     }
   }
 
   // ── 2. Lustrous UI Presentation ───────────────────────────────────────────
 
-  private promptDraft = '';
   private themePreference: LustrousThemePreference = 'system';
   private lastTranscriptKey = '';
 
@@ -439,14 +438,7 @@ export class AntigravityVoiceDesk extends LustrousElement {
                   size="s"
                   aria-label="Prompt message"
                   placeholder="Ask the voice copilot to run code or plot data in Antigravity..."
-                  .value=${this.promptDraft}
                   ?disabled=${!active}
-                  @input=${(e: Event) => {
-                    this.promptDraft = (
-                      e.currentTarget as HTMLInputElement
-                    ).value;
-                    this.requestUpdate();
-                  }}
                   @keydown=${(e: KeyboardEvent) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();

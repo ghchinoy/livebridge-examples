@@ -2,7 +2,7 @@
 
 [![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://github.com/ghchinoy/livebridge)
 [![npm @ghchinoy/livebridge](https://img.shields.io/npm/v/@ghchinoy/livebridge?logo=npm&color=CB3837)](https://www.npmjs.com/package/@ghchinoy/livebridge)
-[![livebridge v0.6.0](https://img.shields.io/badge/livebridge-v0.6.0-3178C6)](https://github.com/ghchinoy/livebridge/releases/tag/v0.6.0)
+[![livebridge v0.14.0](https://img.shields.io/badge/livebridge-v0.14.0-3178C6)](https://github.com/ghchinoy/livebridge/releases/tag/v0.14.0)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 Multi-framework external showcase and release-canary applications built on [`github.com/ghchinoy/livebridge`](https://github.com/ghchinoy/livebridge) and [`@ghchinoy/livebridge`](https://www.npmjs.com/package/@ghchinoy/livebridge) across **Lit 3**, **Vanilla TypeScript**, **React 19**, **Zero-Node Go**, and **[Gemini Managed Agents](https://aistudio.google.com/docs/managed-agents-quickstart)**—consuming the published packages directly from `proxy.golang.org` and `npmjs.com` with zero `go.work` or `replace` directives.
@@ -14,7 +14,7 @@ Multi-framework external showcase and release-canary applications built on [`git
 
 > **Ecosystem & Related Repositories:**
 >
-> - **[`ghchinoy/livebridge`](https://github.com/ghchinoy/livebridge)** owns the core Go & TypeScript libraries, the [Developer Guide](https://github.com/ghchinoy/livebridge/blob/main/docs/developers-guide.md), [Recipes](https://github.com/ghchinoy/livebridge/blob/main/docs/recipes.md), [Wire Protocol](https://github.com/ghchinoy/livebridge/blob/main/docs/wire-protocol.md), and 4 minimal CI-gated API unit recipes (`examples/01`–`04`).
+> - **[`ghchinoy/livebridge`](https://github.com/ghchinoy/livebridge)** owns the core Go & TypeScript libraries, the [Developer Guide](https://github.com/ghchinoy/livebridge/blob/main/docs/developers-guide.md), [Recipes](https://github.com/ghchinoy/livebridge/blob/main/docs/recipes.md), [Wire Protocol](https://github.com/ghchinoy/livebridge/blob/main/docs/wire-protocol.md), and 6 minimal CI-gated API unit recipes (`examples/01`–`06`).
 > - **[Gemini Live Studio (`GoogleCloudPlatform/generative-ai`)](https://github.com/GoogleCloudPlatform/generative-ai/tree/main/gemini/multimodal-live-api/gemini-live-studio)** is the full Google Cloud reference application (persona studio, custom avatar image synthesis, and WCAG-audited UI) where `livebridge`'s architecture originated.
 > - **[WebMCP × Gemini Live Studio (`ghchinoy/webmcp-live`)](https://github.com/ghchinoy/webmcp-live)** is a standalone deployed voice image studio ([webmcp-live.ghc.wtf](https://webmcp-live.ghc.wtf/)) exposing 17 `document.modelContext` tools (`ffmpeg.wasm` + Gemini image tiers) over `livebridge`.
 > - **`livebridge-examples` *(this repository)*** provides focused external domain applications across multiple UI frameworks (React 19, Lit 3, Vanilla TS, Zero-Node Go) plus a one-command switcher (`make use-local` / `make use-tarball` / `make use-npm`) for canary-testing `livebridge` releases.
@@ -43,11 +43,11 @@ Multi-framework external showcase and release-canary applications built on [`git
     gcloud auth application-default login
     export GOOGLE_CLOUD_PROJECT="your-gcp-project-id"
     ```
-  - **Gemini Developer API *([Gemini Live API Docs](https://aistudio.google.com/docs/live-api); `gemini-4-live` & `gemini-3.8-live` audio & tool samples over `v1beta`)*:**
+  - **Gemini Developer API *([Gemini Live API Docs](https://aistudio.google.com/docs/live-api); `gemini-live-1`, `gemini-live-duplex-1`, `gemini-4-live`, & `gemini-3.8-live` audio, duplex WebRTC, and tool samples over `v1beta`)*:**
     ```bash
     export GEMINI_API_KEY="your-api-key"
-    # Optional: target Gemini 4 Live (livebridge v0.1.5+ defaults BackendGeminiAPI to v1beta)
-    export GEMINI_LIVE_MODEL="gemini-4-live"
+    # Optional: override the default Gemini API model (livebridge defaults to gemini-live-1 on BackendGeminiAPI)
+    export GEMINI_LIVE_MODEL="gemini-live-1"
     ```
 
 Clone and install frontend dependencies from npm:
@@ -81,7 +81,7 @@ Use `./run.sh` to start any sample's Go backend and Vite dev server together wit
 
 ## Sample Catalog
 
-Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/livebridge v0.6.0` from `proxy.golang.org` and `package.json` importing `@ghchinoy/livebridge@^0.6.0` from npm (paired with [`@ghchinoy/lustrous-lit`](https://github.com/ghchinoy/lustrous-lit) for consistent WCAG 2.1 AA light/dark/system UI across the Vite frontends, and matching `@layer lustrous` CSS tokens in the zero-Node Go sample):
+Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/livebridge v0.14.0` from `proxy.golang.org` and `package.json` importing `@ghchinoy/livebridge@^0.14.0` from npm (paired with [`@ghchinoy/lustrous-lit`](https://github.com/ghchinoy/lustrous-lit) for consistent WCAG 2.1 AA light/dark/system UI across the Vite frontends, and matching `@layer lustrous` CSS tokens in the zero-Node Go sample):
 
 | Sample | URL / Ports | Frontend Stack | Key `livebridge` Capabilities Proven |
 | :--- | :--- | :--- | :--- |
@@ -103,11 +103,11 @@ Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/live
 
 ## Switching `@ghchinoy/livebridge` Source (`npm` / `local` / `tarball`)
 
-By default, all frontends install `@ghchinoy/livebridge` from the public npm registry (`^0.6.0`). When developing unreleased changes in a sibling `../livebridge` checkout, [`scripts/switch-ts-source.mjs`](scripts/switch-ts-source.mjs) switches all Vite frontends in one command:
+By default, all frontends install `@ghchinoy/livebridge` from the public npm registry (`^0.14.0`). When developing unreleased changes in a sibling `../livebridge` checkout, [`scripts/switch-ts-source.mjs`](scripts/switch-ts-source.mjs) switches all Vite frontends in one command:
 
 ```bash
-# 1. Public npm registry (^0.6.0) — default for external consumers & CI
-make use-npm VERSION=0.6.0
+# 1. Public npm registry (^0.14.0) — default for external consumers & CI
+make use-npm VERSION=0.14.0
 
 # 2. Local sibling checkout (file:../../../../livebridge) — fast local iteration
 make use-local
@@ -132,7 +132,7 @@ make verify    # Full lint + test + Go binary builds + Vite production builds
 
 ## Troubleshooting
 
-- **`GOOGLE_CLOUD_PROJECT` vs `GEMINI_API_KEY`:** Talking video avatars (`ModeAvatar` in `visual-concierge` and `bilingual-coach` avatar mode) require Vertex AI (`GOOGLE_CLOUD_PROJECT` in `us-central1`, `gemini-3.8-live`). Audio-only mode (`ModeAudio`) works with either `GOOGLE_CLOUD_PROJECT` or `GEMINI_API_KEY` (including `GEMINI_LIVE_MODEL=gemini-4-live` over `v1beta` via `livebridge v0.1.5+`; set `GOOGLE_GENAI_USE_VERTEXAI=false` if `GOOGLE_CLOUD_PROJECT` is also exported).
+- **`GOOGLE_CLOUD_PROJECT` vs `GEMINI_API_KEY`:** Talking video avatars (`ModeAvatar` in `visual-concierge` and `bilingual-coach` avatar mode) require Vertex AI (`GOOGLE_CLOUD_PROJECT` in `us-central1`, `gemini-3.8-live`). Audio-only mode (`ModeAudio`) works with either `GOOGLE_CLOUD_PROJECT` or `GEMINI_API_KEY` (defaulting to `gemini-live-1` on `BackendGeminiAPI` and `gemini-3.8-live` on `BackendVertexAI`; set `GOOGLE_GENAI_USE_VERTEXAI=false` if `GOOGLE_CLOUD_PROJECT` is also exported). Full-duplex WebRTC (`tone-director`) uses `GEMINI_API_KEY` with `gemini-live-duplex-1`.
 - **Custom avatar `1007` rejections:** `visual-concierge` automatically crops uploaded photos via `prepareAvatarImage` (`704x1280` or `1280x704`). Note that `CustomizedAvatar` also requires your GCP project to be allowlisted for custom avatars; the 11 built-in `PRESET_AVATARS` (`Kira`, `Ingrid`, `Jay`, `Paul`, `Vera`, `Sam`, `Ben`, `Kai`, `Leo`, `Carmen`, `Piper`) work without custom-avatar allowlisting.
 - **Port already in use:** Override `PORT=8099` when starting a Go backend manually if `:8091`–`:8097` is occupied.
 
