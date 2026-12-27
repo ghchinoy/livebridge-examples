@@ -23,6 +23,7 @@ import (
 	"os"
 
 	"github.com/ghchinoy/livebridge"
+	"github.com/ghchinoy/livebridge/auth"
 )
 
 const architectPersona = `You are a collaborative Systems Architecture Whiteboard Partner.
@@ -51,8 +52,8 @@ func main() {
 	// Bind to loopback by default so billable Gemini Live sessions are not exposed on
 	// your LAN during local dev; wrap with auth.ServerGuard (livebridge/auth) for
 	// deployed or multi-user servers (IAP/ticket auth, rate limits, and session caps).
-	addr := envOr("BIND_ADDR", "127.0.0.1") + ":" + port
-	slog.Info("Whiteboard Architect backend listening", "url", "http://"+addr, "model", model)
+	addr := envOr("BIND_ADDR", "127.0.0.1:"+port)
+	slog.Info("Whiteboard Architect backend listening", "url", auth.LocalBaseURL(addr), "model", model)
 	log.Fatal(livebridge.NewHTTPServer(addr, newWhiteboardMux(clients, model)).ListenAndServe())
 }
 
@@ -83,7 +84,7 @@ func newWhiteboardMux(connector livebridge.Connector, defaultModel string) http.
 	if _, err := os.Stat("frontend/dist"); err == nil {
 		mux.Handle("/", http.FileServer(http.Dir("frontend/dist")))
 	}
-	return livebridge.WebmcpHeaders(livebridge.NewWebmcpHeadersFromEnv(), mux)
+	return auth.NewHostGuardFromEnv().Middleware(livebridge.WebmcpHeaders(livebridge.NewWebmcpHeadersFromEnv(), mux))
 }
 
 func envOr(key, fallback string) string {

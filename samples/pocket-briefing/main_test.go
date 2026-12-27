@@ -479,3 +479,90 @@ done:
 		t.Errorf("published alert = %+v, want valid.md", got[0])
 	}
 }
+
+func TestPocketBriefing_ActionStorePerUserIsolationAndBounds(t *testing.T) {
+	store := &actionStore{}
+	for i := 0; i < maxActionItemsPerOwner+15; i++ {
+		store.add("alice", "task", "alice")
+	}
+	if got := len(store.list("alice")); got != maxActionItemsPerOwner {
+		t.Fatalf("alice action count = %d, want bounded %d", got, maxActionItemsPerOwner)
+	}
+	if got := len(store.list("bob")); got != 0 {
+		t.Fatalf("bob action count = %d, want 0 (isolated from alice)", got)
+	}
+
+	multiUserAuth := auth.AuthenticatorFunc(func(r *http.Request) (auth.Identity, error) {
+		user := strings.TrimSpace(r.Header.Get("X-Test-User"))
+		if user == "" {
+			return auth.Identity{}, auth.ErrUnauthenticated
+		}
+		return auth.Identity{Subject: user, Provider: "test"}, nil
+	})
+	guard := auth.NewServerGuard(auth.ServerGuardConfig{
+		Authenticator:         multiUserAuth,
+		MaxConcurrentSessions: defaultMaxSessions,
+	})
+	sess := &briefingFakeSession{recvCh: make(chan *genai.LiveServerMessage, 4), done: make(chan struct{})}
+	srv := httptest.NewServer(newBriefingHandler(
+		briefingFakeConnector{s: sess},
+		livebridge.NewAlertBus(4),
+		&actionStore{},
+		livebridge.DefaultModel,
+		briefingOptions{guard: guard},
+	))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/live"
+	connA, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"X-Test-User": {"alice"}})
+	if err != nil {
+		t.Fatalf("alice websocket.Dial failed: %v", err)
+	}
+	defer func() { _ = connA.Close() }()
+	_ = connA.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var info map[string]any
+	if err := connA.ReadJSON(&info); err != nil {
+		t.Fatalf("read session_info: %v", err)
+	}
+	sess.recvCh <- &genai.LiveServerMessage{
+		ToolCall: &genai.LiveServerToolCall{
+			FunctionCalls: []*genai.FunctionCall{{
+				ID:   "act-alice",
+				Name: "save_action_item",
+				Args: map[string]any{"task": "Alice private follow-up", "owner": "alice"},
+			}},
+		},
+	}
+	var toolMsg map[string]any
+	if err := connA.ReadJSON(&toolMsg); err != nil || toolMsg["type"] != "tool_call" {
+		t.Fatalf("save_action_item frame = %+v (err=%v)", toolMsg, err)
+	}
+
+	// Alice sees her action item.
+	reqA, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/actions", nil)
+	reqA.Header.Set("X-Test-User", "alice")
+	respA, err := http.DefaultClient.Do(reqA)
+	if err != nil {
+		t.Fatalf("alice GET /api/actions failed: %v", err)
+	}
+	var aliceActions []actionItem
+	_ = json.NewDecoder(respA.Body).Decode(&aliceActions)
+	_ = respA.Body.Close()
+	if len(aliceActions) != 1 || aliceActions[0].Task != "Alice private follow-up" {
+		t.Errorf("alice /api/actions = %+v, want [Alice private follow-up]", aliceActions)
+	}
+
+	// Bob gets an empty list.
+	reqB, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/actions", nil)
+	reqB.Header.Set("X-Test-User", "bob")
+	respB, err := http.DefaultClient.Do(reqB)
+	if err != nil {
+		t.Fatalf("bob GET /api/actions failed: %v", err)
+	}
+	var bobActions []actionItem
+	_ = json.NewDecoder(respB.Body).Decode(&bobActions)
+	_ = respB.Body.Close()
+	if len(bobActions) != 0 {
+		t.Errorf("bob /api/actions = %+v, want []", bobActions)
+	}
+}

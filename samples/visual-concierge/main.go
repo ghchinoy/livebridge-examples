@@ -26,6 +26,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/ghchinoy/livebridge"
+	"github.com/ghchinoy/livebridge/auth"
 )
 
 const systemPersona = `You are an observant visual troubleshooting concierge.
@@ -49,12 +50,12 @@ func main() {
 	// Bind to loopback by default so billable Gemini Live sessions are not exposed on
 	// your LAN during local dev; wrap with auth.ServerGuard (livebridge/auth) for
 	// deployed or multi-user servers (IAP/ticket auth, rate limits, and session caps).
-	addr := envOr("BIND_ADDR", "127.0.0.1") + ":" + port
-	slog.Info("Visual Concierge backend listening", "url", "http://"+addr, "model", model)
+	addr := envOr("BIND_ADDR", "127.0.0.1:"+port)
+	slog.Info("Visual Concierge backend listening", "url", auth.LocalBaseURL(addr), "model", model)
 	log.Fatal(livebridge.NewHTTPServer(addr, newConciergeMux(clients, model)).ListenAndServe())
 }
 
-func newConciergeMux(connector livebridge.Connector, defaultModel string) *http.ServeMux {
+func newConciergeMux(connector livebridge.Connector, defaultModel string) http.Handler {
 	reg := buildChecklistRegistry()
 	mux := http.NewServeMux()
 
@@ -86,7 +87,7 @@ func newConciergeMux(connector livebridge.Connector, defaultModel string) *http.
 	if _, err := os.Stat("frontend/dist"); err == nil {
 		mux.Handle("/", http.FileServer(http.Dir("frontend/dist")))
 	}
-	return mux
+	return auth.NewHostGuardFromEnv().Middleware(mux)
 }
 
 func buildChecklistRegistry() *livebridge.FuncRegistry {

@@ -60,9 +60,10 @@ type actionItem struct {
 }
 
 type actionStore struct {
-	mu    sync.Mutex
-	seq   uint64
-	items []actionItem
+	mu     sync.Mutex
+	seq    uint64
+	owners []string
+	items  map[string][]actionItem
 }
 
 type memoPayload struct {
@@ -72,10 +73,12 @@ type memoPayload struct {
 }
 
 const (
-	defaultMaxSessions   = 16
-	maxInboxFileBytes    = 64 << 10 // 64 KiB cap per watched inbox memo
-	envMemoWebhookSecret = "MEMO_WEBHOOK_SECRET"
-	memoWebhookHeader    = "X-Memo-Webhook-Secret"
+	defaultMaxSessions     = 16
+	maxActionItemsPerOwner = 200
+	maxActionOwners        = 256
+	maxInboxFileBytes      = 64 << 10 // 64 KiB cap per watched inbox memo
+	envMemoWebhookSecret   = "MEMO_WEBHOOK_SECRET"
+	memoWebhookHeader      = "X-Memo-Webhook-Secret"
 )
 
 type briefingOptions struct {
@@ -175,9 +178,9 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 	})))
 	mux.Handle("GET /livebridge.js", guard.ProtectHTTP(browser.Handler()))
 
-	actionsHandler := guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	actionsHandler := guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(store.list())
+		_ = json.NewEncoder(w).Encode(store.list(actionOwnerKey(r.Context())))
 	}))
 	mux.HandleFunc("GET /api/actions", origins.WithCORS(actionsHandler.ServeHTTP))
 	mux.HandleFunc("OPTIONS /api/actions", origins.WithCORS(func(http.ResponseWriter, *http.Request) {}))
@@ -292,10 +295,10 @@ func buildBriefingRegistry(store *actionStore) *livebridge.FuncRegistry {
 			},
 			Required: []string{"task"},
 		},
-	}, func(_ context.Context, args map[string]any) (map[string]any, error) {
+	}, func(ctx context.Context, args map[string]any) (map[string]any, error) {
 		task, _ := args["task"].(string)
 		owner, _ := args["owner"].(string)
-		item := store.add(task, owner)
+		item := store.add(actionOwnerKey(ctx), task, owner)
 		return map[string]any{
 			"status":  "saved",
 			"title":   "Action Item Saved",
@@ -308,9 +311,27 @@ func buildBriefingRegistry(store *actionStore) *livebridge.FuncRegistry {
 	return reg
 }
 
-func (s *actionStore) add(task, owner string) actionItem {
+func actionOwnerKey(ctx context.Context) string {
+	if id, ok := auth.IdentityFromContext(ctx); ok && strings.TrimSpace(id.Subject) != "" {
+		return id.Subject
+	}
+	return "anonymous"
+}
+
+func (s *actionStore) add(ownerKey, task, owner string) actionItem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.items == nil {
+		s.items = make(map[string][]actionItem)
+	}
+	if _, exists := s.items[ownerKey]; !exists {
+		if len(s.owners) >= maxActionOwners {
+			evicted := s.owners[0]
+			s.owners = s.owners[1:]
+			delete(s.items, evicted)
+		}
+		s.owners = append(s.owners, ownerKey)
+	}
 	s.seq++
 	item := actionItem{
 		ID:        fmt.Sprintf("act-%d", s.seq),
@@ -318,15 +339,20 @@ func (s *actionStore) add(task, owner string) actionItem {
 		Owner:     strings.TrimSpace(owner),
 		CreatedAt: time.Now().UTC(),
 	}
-	s.items = append([]actionItem{item}, s.items...)
+	list := append([]actionItem{item}, s.items[ownerKey]...)
+	if len(list) > maxActionItemsPerOwner {
+		list = list[:maxActionItemsPerOwner]
+	}
+	s.items[ownerKey] = list
 	return item
 }
 
-func (s *actionStore) list() []actionItem {
+func (s *actionStore) list(ownerKey string) []actionItem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]actionItem, len(s.items))
-	copy(out, s.items)
+	src := s.items[ownerKey]
+	out := make([]actionItem, len(src))
+	copy(out, src)
 	return out
 }
 

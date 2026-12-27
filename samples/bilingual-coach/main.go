@@ -27,6 +27,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/ghchinoy/livebridge"
+	"github.com/ghchinoy/livebridge/auth"
 )
 
 const defaultCoachPersona = `You are an encouraging roleplay partner and communication coach.
@@ -43,12 +44,12 @@ func main() {
 	// Bind to loopback by default so billable Gemini Live sessions are not exposed on
 	// your LAN during local dev; wrap with auth.ServerGuard (livebridge/auth) for
 	// deployed or multi-user servers (IAP/ticket auth, rate limits, and session caps).
-	addr := envOr("BIND_ADDR", "127.0.0.1") + ":" + port
-	slog.Info("Bilingual Coach backend listening", "url", "http://"+addr, "model", model)
+	addr := envOr("BIND_ADDR", "127.0.0.1:"+port)
+	slog.Info("Bilingual Coach backend listening", "url", auth.LocalBaseURL(addr), "model", model)
 	log.Fatal(livebridge.NewHTTPServer(addr, newCoachMux(clients, model)).ListenAndServe())
 }
 
-func newCoachMux(connector livebridge.Connector, defaultModel string) *http.ServeMux {
+func newCoachMux(connector livebridge.Connector, defaultModel string) http.Handler {
 	reg := buildRubricRegistry()
 	mux := http.NewServeMux()
 
@@ -89,7 +90,7 @@ func newCoachMux(connector livebridge.Connector, defaultModel string) *http.Serv
 	if _, err := os.Stat("frontend/dist"); err == nil {
 		mux.Handle("/", http.FileServer(http.Dir("frontend/dist")))
 	}
-	return mux
+	return auth.NewHostGuardFromEnv().Middleware(mux)
 }
 
 func buildRubricRegistry() *livebridge.FuncRegistry {

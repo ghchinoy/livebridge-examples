@@ -130,9 +130,11 @@ func TestWhiteboardArchitect_GetBoardAndVisualCanvasRelay(t *testing.T) {
 func TestWhiteboardArchitect_WebmcpHeaders(t *testing.T) {
 	t.Setenv("WEBMCP_OT_TOKEN", "tokRunApp==, tokCustom==")
 	sess := &boardFakeSession{recvCh: make(chan *genai.LiveServerMessage, 1), done: make(chan struct{})}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	h := newWhiteboardMux(boardFakeConnector{s: sess}, livebridge.DefaultModel)
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8092/", nil)
 	rec := httptest.NewRecorder()
-	newWhiteboardMux(boardFakeConnector{s: sess}, livebridge.DefaultModel).ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 
 	resp := rec.Result()
 	defer func() { _ = resp.Body.Close() }()
@@ -143,6 +145,13 @@ func TestWhiteboardArchitect_WebmcpHeaders(t *testing.T) {
 	ot := resp.Header.Values("Origin-Trial")
 	if len(ot) != 2 || ot[0] != "tokRunApp==" || ot[1] != "tokCustom==" {
 		t.Errorf("Origin-Trial headers = %q, want [tokRunApp== tokCustom==]", ot)
+	}
+
+	foreignReq := httptest.NewRequest(http.MethodGet, "http://evil.example.com/", nil)
+	foreignRec := httptest.NewRecorder()
+	h.ServeHTTP(foreignRec, foreignReq)
+	if foreignRec.Code != http.StatusMisdirectedRequest {
+		t.Errorf("foreign Host status = %d, want %d", foreignRec.Code, http.StatusMisdirectedRequest)
 	}
 }
 
