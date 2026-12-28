@@ -63,6 +63,22 @@ Available livebridge external samples:
      expression gating, hysteresis smoothing, silent VisualHudChannel cue cards,
      5-arm experiment controls, synthetic fixture deck & JSONL/CSV telemetry.
 
+  7. genkit-01-tools-and-flows [Zero-Node Go]    http://localhost:8098
+     Part 1 Genkit Go didactic sample: compare blocking flow.Run vs. non-blocking
+     genkit.DefineStreamingFlow across gemini-live-duplex-1 and gemini-live-1.
+
+  8. genkit-02-two-tier-reasoning [Zero-Node Go] http://localhost:8099
+     Part 2 Genkit Go didactic sample: Two-Tier Voice + embedded Dotprompt
+     (googleai/gemini-helium) structured PolicyDecision JSON with v0.16.0 correlation.
+
+  9. genkit-03-hud-and-reconnect [Zero-Node Go]  http://localhost:8100
+     Part 3 Genkit Go didactic sample: VisualHudChannel vs. AlertBus +
+     FormatUntrustedAlert backlog flush across simulated 2.6s mid-flow reconnects.
+
+ 10. genkit-voice-ops          [Zero-Node Go]    http://localhost:8101
+     Part 4 Flagship Hardened App: Streaming Flows + googleai/gemini-helium
+     Dotprompt + Dual Transport Reconnect + OTel Span Parenting + Strict CSP.
+
 Usage:
   ./run.sh <sample-name>
 EOF
@@ -90,7 +106,11 @@ default_go_port() {
     bilingual-coach)        echo "8093" ;;
     pocket-briefing)        echo "8094" ;;
     antigravity-voice-desk) echo "8096" ;;
-    tone-director)          echo "8097" ;;
+    tone-director)             echo "8097" ;;
+    genkit-01-tools-and-flows)      echo "8098" ;;
+    genkit-02-two-tier-reasoning)   echo "8099" ;;
+    genkit-03-hud-and-reconnect)    echo "8100" ;;
+    genkit-voice-ops)               echo "8101" ;;
     *)                      echo "" ;;
   esac
 }

@@ -22,7 +22,9 @@ DOT_SOURCES := $(wildcard docs/assets/*.dot)
 
 SAMPLES_GO := samples/visual-concierge samples/whiteboard-architect \
 	samples/bilingual-coach samples/pocket-briefing \
-	samples/antigravity-voice-desk samples/tone-director
+	samples/antigravity-voice-desk samples/tone-director \
+	samples/genkit-01-tools-and-flows samples/genkit-02-two-tier-reasoning \
+	samples/genkit-03-hud-and-reconnect samples/genkit-voice-ops
 SAMPLES_FE := samples/visual-concierge/frontend \
 	samples/whiteboard-architect/frontend \
 	samples/bilingual-coach/frontend \

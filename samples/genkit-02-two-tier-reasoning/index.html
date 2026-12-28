@@ -1,0 +1,228 @@
+<!doctype html>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Genkit 02 — Two-Tier Intelligence (Dotprompt + Structured Output)</title>
+    <style>
+      @layer lustrous {
+        :root, [data-theme="light"] {
+          color-scheme: light;
+          --lustrous-color-background: #f8fafc;
+          --lustrous-color-surface: #ffffff;
+          --lustrous-color-surface-container: #f1f5f9;
+          --lustrous-color-on-surface: #0f172a;
+          --lustrous-color-on-surface-variant: #475569;
+          --lustrous-color-outline-variant: #cbd5e1;
+          --lustrous-color-accent: #1d4ed8;
+          --lustrous-color-on-accent: #ffffff;
+        }
+        [data-theme="dark"] {
+          color-scheme: dark;
+          --lustrous-color-background: #0b0f17;
+          --lustrous-color-surface: #111827;
+          --lustrous-color-surface-container: #1a2336;
+          --lustrous-color-on-surface: #f1f5f9;
+          --lustrous-color-on-surface-variant: #9aa9be;
+          --lustrous-color-outline-variant: #334155;
+          --lustrous-color-accent: #60a5fa;
+          --lustrous-color-on-accent: #081226;
+        }
+        @media (prefers-color-scheme: dark) {
+          [data-theme="system"] {
+            color-scheme: dark;
+            --lustrous-color-background: #0b0f17;
+            --lustrous-color-surface: #111827;
+            --lustrous-color-surface-container: #1a2336;
+            --lustrous-color-on-surface: #f1f5f9;
+            --lustrous-color-on-surface-variant: #9aa9be;
+            --lustrous-color-outline-variant: #334155;
+            --lustrous-color-accent: #60a5fa;
+            --lustrous-color-on-accent: #081226;
+          }
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; font-family: system-ui, -apple-system, sans-serif;
+        background: var(--lustrous-color-background); color: var(--lustrous-color-on-surface);
+        padding: 1.5rem; max-width: 980px; margin-inline: auto;
+      }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+      .badge { font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--lustrous-color-surface-container); border: 1px solid var(--lustrous-color-outline-variant); }
+      .card { background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-outline-variant); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+      .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.75rem; align-items: end; }
+      label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--lustrous-color-on-surface-variant); }
+      select, button { font: inherit; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid var(--lustrous-color-outline-variant); background: var(--lustrous-color-surface-container); color: var(--lustrous-color-on-surface); cursor: pointer; }
+      button.primary { background: var(--lustrous-color-accent); color: var(--lustrous-color-on-accent); border-color: transparent; font-weight: 600; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+      @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+      pre { margin: 0; padding: 0.75rem; border-radius: 8px; background: var(--lustrous-color-surface-container); font-size: 0.8rem; overflow-x: auto; max-height: 320px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1 style="margin:0;font-size:1.35rem;">Genkit 02: Two-Tier Intelligence (Dotprompt + Structured Output)</h1>
+        <p style="margin:0.25rem 0 0;font-size:0.9rem;color:var(--lustrous-color-on-surface-variant);">
+          Part 2 didactic sample — compare Solo Voice vs. Voice + Genkit Dotprompt (googleai/gemini-helium).
+        </p>
+      </div>
+      <div style="display:flex;gap:0.5rem;align-items:center;">
+        <span id="status" class="badge">Idle</span>
+        <select id="theme" aria-label="Theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="controls">
+        <label>
+          Voice Model (Tier 1)
+          <select id="model">
+            <option value="gemini-live-duplex-1">gemini-live-duplex-1 (Full-Duplex WebRTC)</option>
+            <option value="gemini-live-1">gemini-live-1 (Turn-Based WebRTC)</option>
+          </select>
+        </label>
+        <label>
+          Architecture
+          <select id="arch">
+            <option value="twotier">Two-Tier: Voice + Genkit Dotprompt (Best Practice)</option>
+            <option value="solo">Solo Voice: Rules in System Prompt (No JSON)</option>
+          </select>
+        </label>
+        <div style="display:flex;gap:0.5rem;">
+          <button id="toggleBtn" class="primary" style="flex:1;">Start Voice</button>
+          <button id="resetBtn">Reset</button>
+        </div>
+      </div>
+      <p style="margin:0.75rem 0 0;font-size:0.84rem;color:var(--lustrous-color-on-surface-variant);">
+        Try saying: <em>"We have a P1 checkout latency spike in eu-west-1 with 4.2% error rate, deploy was 18 minutes ago during a Friday freeze window. Check the release policy."</em>
+      </p>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2 style="margin:0 0 0.65rem;font-size:1rem;">Structured PolicyDecision JSON (Tier 2)</h2>
+        <pre id="decisions">No structured decisions yet. (Solo voice mode produces zero structured JSON.)</pre>
+      </section>
+      <section class="card">
+        <h2 style="margin:0 0 0.65rem;font-size:1rem;">Live Transcript &amp; Tool Timings</h2>
+        <pre id="log"></pre>
+      </section>
+    </div>
+
+    <script type="module">
+      // ── 1. Livebridge Session, Media & Tool Wiring ──
+      import { LiveWebRTCTransport } from '/livebridge.js';
+
+      let transport = null;
+      let micStream = null;
+      let audioEl = null;
+
+      async function connectVoice({ model, arch }) {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioEl = document.createElement('audio');
+        audioEl.autoplay = true;
+        document.body.appendChild(audioEl);
+
+        transport = new LiveWebRTCTransport({
+          endpoint: `/api/live/${arch}`,
+          onRemoteStream: (stream) => { audioEl.srcObject = stream; },
+          onEvent: (ev) => {
+            if (ev.event_type === 'output.transcript.delta' && ev.text) {
+              appendLog(`[${ev.source || 'model'}] ${ev.text}`);
+            }
+          },
+          onToolTiming: (t) => appendLog(`🔧 ${t.name} (${t.durationMs} ms)`),
+          onStateChange: (st) => setStatus(`${arch} · ${st}`),
+        });
+        await transport.connect(micStream, {
+          liveModel: model,
+          voiceName: 'Puck',
+          ...(model === 'gemini-live-duplex-1' ? { backchannel: 'LOW', interruption: 'HIGH' } : {}),
+        });
+      }
+
+      async function disconnectVoice() {
+        if (transport) { await transport.disconnect(); transport = null; }
+        if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+        if (audioEl) { audioEl.remove(); audioEl = null; }
+        setStatus('Idle');
+      }
+
+      // ── 2. Lustrous UI Presentation ──
+      const statusEl = document.getElementById('status');
+      const modelEl = document.getElementById('model');
+      const archEl = document.getElementById('arch');
+      const toggleBtn = document.getElementById('toggleBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const decisionsEl = document.getElementById('decisions');
+      const logEl = document.getElementById('log');
+      const themeEl = document.getElementById('theme');
+
+      themeEl.addEventListener('change', () => document.documentElement.setAttribute('data-theme', themeEl.value));
+      function setStatus(text) { statusEl.textContent = text; }
+      function appendLog(line) {
+        logEl.textContent += `[${new Date().toLocaleTimeString()}] ${line}\n`;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      toggleBtn.addEventListener('click', async () => {
+        if (transport) {
+          await disconnectVoice();
+          toggleBtn.textContent = 'Start Voice';
+          return;
+        }
+        toggleBtn.disabled = true;
+        try {
+          await connectVoice({ model: modelEl.value, arch: archEl.value });
+          toggleBtn.textContent = 'Stop Voice';
+        } catch (err) {
+          appendLog(`ERROR: ${err.message}`);
+          setStatus('Error');
+        } finally {
+          toggleBtn.disabled = false;
+        }
+      });
+
+      resetBtn.addEventListener('click', async () => {
+        await fetch('/api/decisions/reset', { method: 'POST' });
+        logEl.textContent = '';
+        await pollDecisions();
+      });
+
+      async function pollDecisions() {
+        try {
+          const res = await fetch('/api/decisions');
+          if (!res.ok) return;
+          const data = await res.json();
+          const list = data.decisions || [];
+          decisionsEl.textContent = list.length
+            ? JSON.stringify(list, null, 2)
+            : 'No structured decisions yet. (Solo voice mode produces zero structured JSON.)';
+        } catch {}
+      }
+      setInterval(pollDecisions, 600);
+      pollDecisions();
+    </script>
+  </body>
+</html>

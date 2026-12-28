@@ -1,0 +1,289 @@
+<!doctype html>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Genkit 01 — Non-Blocking Tools & Streaming Flows</title>
+    <style>
+      @layer lustrous {
+        :root, [data-theme="light"] {
+          color-scheme: light;
+          --lustrous-color-background: #f8fafc;
+          --lustrous-color-surface: #ffffff;
+          --lustrous-color-surface-container: #f1f5f9;
+          --lustrous-color-on-surface: #0f172a;
+          --lustrous-color-on-surface-variant: #475569;
+          --lustrous-color-outline-variant: #cbd5e1;
+          --lustrous-color-accent: #1d4ed8;
+          --lustrous-color-on-accent: #ffffff;
+          --lustrous-color-positive-container: #d1fae5;
+          --lustrous-color-on-positive-container: #065f46;
+          --lustrous-color-warning-container: #fef3c7;
+          --lustrous-color-on-warning-container: #92400e;
+        }
+        [data-theme="dark"] {
+          color-scheme: dark;
+          --lustrous-color-background: #0b0f17;
+          --lustrous-color-surface: #111827;
+          --lustrous-color-surface-container: #1a2336;
+          --lustrous-color-on-surface: #f1f5f9;
+          --lustrous-color-on-surface-variant: #9aa9be;
+          --lustrous-color-outline-variant: #334155;
+          --lustrous-color-accent: #60a5fa;
+          --lustrous-color-on-accent: #081226;
+          --lustrous-color-positive-container: #064e3b;
+          --lustrous-color-on-positive-container: #d1fae5;
+          --lustrous-color-warning-container: #78350f;
+          --lustrous-color-on-warning-container: #fef3c7;
+        }
+        @media (prefers-color-scheme: dark) {
+          [data-theme="system"] {
+            color-scheme: dark;
+            --lustrous-color-background: #0b0f17;
+            --lustrous-color-surface: #111827;
+            --lustrous-color-surface-container: #1a2336;
+            --lustrous-color-on-surface: #f1f5f9;
+            --lustrous-color-on-surface-variant: #9aa9be;
+            --lustrous-color-outline-variant: #334155;
+            --lustrous-color-accent: #60a5fa;
+            --lustrous-color-on-accent: #081226;
+            --lustrous-color-positive-container: #064e3b;
+            --lustrous-color-on-positive-container: #d1fae5;
+            --lustrous-color-warning-container: #78350f;
+            --lustrous-color-on-warning-container: #fef3c7;
+          }
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; font-family: system-ui, -apple-system, sans-serif;
+        background: var(--lustrous-color-background); color: var(--lustrous-color-on-surface);
+        padding: 1.5rem; max-width: 960px; margin-inline: auto;
+      }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+      .badge { font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--lustrous-color-surface-container); border: 1px solid var(--lustrous-color-outline-variant); }
+      .card { background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-outline-variant); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+      .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; align-items: end; }
+      label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--lustrous-color-on-surface-variant); }
+      select, button { font: inherit; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid var(--lustrous-color-outline-variant); background: var(--lustrous-color-surface-container); color: var(--lustrous-color-on-surface); }
+      button.primary { background: var(--lustrous-color-accent); color: var(--lustrous-color-on-accent); border-color: transparent; font-weight: 600; cursor: pointer; }
+      button { cursor: pointer; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+      @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+      .job { padding: 0.65rem; border-radius: 8px; background: var(--lustrous-color-surface-container); margin-bottom: 0.5rem; font-size: 0.88rem; }
+      .bar { height: 6px; background: var(--lustrous-color-outline-variant); border-radius: 999px; overflow: hidden; margin-top: 0.4rem; }
+      .bar > div { height: 100%; background: var(--lustrous-color-accent); transition: width 0.2s; }
+      #log { max-height: 300px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1 style="margin:0;font-size:1.35rem;">Genkit 01: Non-Blocking Tools &amp; Streaming Flows</h1>
+        <p style="margin:0.25rem 0 0;font-size:0.9rem;color:var(--lustrous-color-on-surface-variant);">
+          Part 1 didactic sample — toggle model, transport, and blocking vs. streaming Genkit Go flows.
+        </p>
+      </div>
+      <div style="display:flex;gap:0.5rem;align-items:center;">
+        <span id="status" class="badge">Idle</span>
+        <select id="theme" aria-label="Theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="controls">
+        <label>
+          Model
+          <select id="model">
+            <option value="gemini-live-duplex-1">gemini-live-duplex-1 (Full-Duplex WebRTC)</option>
+            <option value="gemini-live-1">gemini-live-1 (Turn-Based WebRTC or WS)</option>
+          </select>
+        </label>
+        <label>
+          Transport
+          <select id="transport">
+            <option value="webrtc">WebRTC (Live Interactions)</option>
+            <option value="websocket">WebSocket (Live 1 only)</option>
+          </select>
+        </label>
+        <label>
+          Genkit Tool Mode
+          <select id="mode">
+            <option value="streaming">Streaming Flow (&lt;5 ms — Best Practice)</option>
+            <option value="blocking">Blocking Flow (2–6 s — Anti-Pattern)</option>
+          </select>
+        </label>
+        <div style="display:flex;gap:0.5rem;">
+          <button id="toggleBtn" class="primary" style="flex:1;">Start Voice</button>
+          <button id="resetBtn">Reset Jobs</button>
+        </div>
+      </div>
+      <p style="margin:0.75rem 0 0;font-size:0.84rem;color:var(--lustrous-color-on-surface-variant);">
+        Try saying: <em>"Start research on billing, then shipping, then inventory. Actually cancel shipping right now — what's the status?"</em>
+      </p>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2 style="margin:0 0 0.65rem;font-size:1rem;">Live Genkit Go Jobs</h2>
+        <div id="jobs">No jobs yet. Start voice and ask to research billing, shipping, or inventory.</div>
+      </section>
+      <section class="card">
+        <h2 style="margin:0 0 0.65rem;font-size:1rem;">Transcript &amp; Tool Latency</h2>
+        <div id="log"></div>
+      </section>
+    </div>
+
+    <script type="module">
+      // ── 1. Livebridge Session, Media & Tool Wiring ──
+      import { LiveSession, LiveWebRTCTransport } from '/livebridge.js';
+
+      let activeTransport = null;
+      let activeSession = null;
+      let micStream = null;
+      let audioEl = null;
+
+      async function connectVoice({ model, transport, mode }) {
+        const useWS = transport === 'websocket' && model === 'gemini-live-1';
+        if (useWS) {
+          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const session = new LiveSession({
+            url: `${proto}//${location.host}/ws/live/${mode}`,
+            onTranscript: (item) => appendLog(`[${item.type}] ${item.text}`),
+            onStateChange: (st) => setStatus(`WS · ${st}`),
+          });
+          await session.connect();
+          activeSession = session;
+          return;
+        }
+
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioEl = document.createElement('audio');
+        audioEl.autoplay = true;
+        document.body.appendChild(audioEl);
+
+        const webrtc = new LiveWebRTCTransport({
+          endpoint: `/api/live/${mode}`,
+          onRemoteStream: (stream) => { audioEl.srcObject = stream; },
+          onEvent: (ev) => {
+            if (ev.event_type === 'output.transcript.delta' && ev.text) {
+              appendLog(`[${ev.source || 'model'}] ${ev.text}`);
+            }
+          },
+          onToolTiming: (t) => {
+            appendLog(`🔧 ${t.name} completed in ${t.durationMs} ms`);
+          },
+          onStateChange: (st) => setStatus(`WebRTC · ${st}`),
+        });
+        await webrtc.connect(micStream, {
+          liveModel: model,
+          voiceName: 'Puck',
+          ...(model === 'gemini-live-duplex-1' ? { backchannel: 'LOW', interruption: 'HIGH' } : {}),
+        });
+        activeTransport = webrtc;
+      }
+
+      async function disconnectVoice() {
+        if (activeSession) { activeSession.disconnect(); activeSession = null; }
+        if (activeTransport) { await activeTransport.disconnect(); activeTransport = null; }
+        if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+        if (audioEl) { audioEl.remove(); audioEl = null; }
+        setStatus('Idle');
+      }
+
+      // ── 2. Lustrous UI Presentation ──
+      const statusEl = document.getElementById('status');
+      const modelEl = document.getElementById('model');
+      const transportEl = document.getElementById('transport');
+      const modeEl = document.getElementById('mode');
+      const toggleBtn = document.getElementById('toggleBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const jobsEl = document.getElementById('jobs');
+      const logEl = document.getElementById('log');
+      const themeEl = document.getElementById('theme');
+
+      themeEl.addEventListener('change', () => {
+        document.documentElement.setAttribute('data-theme', themeEl.value);
+      });
+      modelEl.addEventListener('change', () => {
+        if (modelEl.value === 'gemini-live-duplex-1') transportEl.value = 'webrtc';
+      });
+
+      function setStatus(text) { statusEl.textContent = text; }
+      function appendLog(line) {
+        const ts = new Date().toLocaleTimeString();
+        logEl.textContent += `[${ts}] ${line}\n`;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      toggleBtn.addEventListener('click', async () => {
+        if (activeTransport || activeSession) {
+          await disconnectVoice();
+          toggleBtn.textContent = 'Start Voice';
+          return;
+        }
+        toggleBtn.disabled = true;
+        try {
+          await connectVoice({
+            model: modelEl.value,
+            transport: transportEl.value,
+            mode: modeEl.value,
+          });
+          toggleBtn.textContent = 'Stop Voice';
+        } catch (err) {
+          appendLog(`ERROR: ${err.message}`);
+          setStatus('Error');
+        } finally {
+          toggleBtn.disabled = false;
+        }
+      });
+
+      resetBtn.addEventListener('click', async () => {
+        await fetch('/api/jobs/reset', { method: 'POST' });
+        logEl.textContent = '';
+        await pollJobs();
+      });
+
+      async function pollJobs() {
+        try {
+          const res = await fetch('/api/jobs');
+          if (!res.ok) return;
+          const data = await res.json();
+          const jobs = data.jobs || [];
+          if (!jobs.length) {
+            jobsEl.textContent = 'No jobs yet. Start voice and ask to research billing, shipping, or inventory.';
+            return;
+          }
+          jobsEl.innerHTML = jobs.map((j) => `
+            <div class="job">
+              <div><strong>${j.jobId}</strong> · ${j.topic} · <em>${j.status}</em> (${j.stage}, ${j.progressPct}%)</div>
+              ${j.summary ? `<div style="margin-top:0.25rem;">${j.summary}</div>` : ''}
+              <div class="bar"><div style="width:${j.progressPct}%"></div></div>
+            </div>
+          `).join('');
+        } catch {}
+      }
+      setInterval(pollJobs, 500);
+      pollJobs();
+    </script>
+  </body>
+</html>

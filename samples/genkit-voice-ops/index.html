@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Genkit Voice Ops — Hardened LiveBridge + Genkit Go Reference App</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121926;
+      --border: #233047;
+      --text: #e6edf7;
+      --muted: #8fa3bf;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 1.25rem; }
+    .sub { color: var(--muted); font-size: 0.86rem; margin-top: 4px; }
+    .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: #172336;
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 18px;
+    }
+    select, button {
+      background: #172233;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button.primary { background: #0284c7; border-color: #0ea5e9; font-weight: 600; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 0.95rem; color: var(--accent); }
+    .log {
+      max-height: 280px;
+      overflow-y: auto;
+      font-size: 0.88rem;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .turn { padding: 8px 10px; border-radius: 8px; background: #0f1623; border: 1px solid #1d283d; }
+    .turn-speaker { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .item { padding: 8px 10px; border-radius: 8px; background: #0f1623; border: 1px solid #1d283d; margin-bottom: 8px; font-size: 0.84rem; }
+    .ok { color: var(--ok); font-weight: 600; }
+    .warn { color: var(--warn); font-weight: 600; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Genkit Voice Ops — Hardened SRE Voice Desk</h1>
+      <div class="sub">Parts 1–4 unified: Streaming Flows · googleai/gemini-helium Dotprompt · Visual HUD &amp; AlertBus Reconnect · OTel Span Parenting · Strict CSP</div>
+    </div>
+    <div class="badges">
+      <span class="badge" id="statusBadge">idle</span>
+      <span class="badge" id="ownerBadge">tenant: pending</span>
+      <span class="badge">CSP: script-src 'self'</span>
+    </div>
+  </header>
+
+  <section class="controls">
+    <label for="transportSelect">Transport:</label>
+    <select id="transportSelect">
+      <option value="webrtc">WebRTC · gemini-live-duplex-1 (Visual HUD + SilentSeed)</option>
+      <option value="ws">WebSocket · gemini-live-1 (AlertBus Backlog + Worklet)</option>
+    </select>
+    <button id="connectBtn" class="primary">Connect</button>
+    <button id="disconnectBtn" disabled>Disconnect</button>
+    <button id="reconnectBtn" disabled>Simulate 2.6 s Drop &amp; Reconnect</button>
+    <button id="spawnBtn">Spawn Billing Flow</button>
+    <button id="resetBtn">Reset Tenant State</button>
+  </section>
+
+  <main class="grid">
+    <section class="card">
+      <h2>Live Transcript</h2>
+      <div id="transcript" class="log"></div>
+    </section>
+
+    <section class="card">
+      <h2>Durable Genkit Flows (Part 1 &amp; 3)</h2>
+      <div id="jobsPane"></div>
+    </section>
+
+    <section class="card">
+      <h2>Tier-2 Dotprompt Decisions (Part 2 · gemini-helium)</h2>
+      <div id="decisionsPane"></div>
+    </section>
+
+    <section class="card">
+      <h2>OpenTelemetry Trace Correlation (Part 4)</h2>
+      <div id="tracesPane"></div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

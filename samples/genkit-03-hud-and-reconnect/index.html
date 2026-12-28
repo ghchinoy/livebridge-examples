@@ -1,0 +1,381 @@
+<!doctype html>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Genkit 03 — Visual HUD, AlertBus &amp; Mid-Flow Reconnect</title>
+    <style>
+      @layer lustrous {
+        :root, [data-theme="light"] {
+          color-scheme: light;
+          --lustrous-color-background: #f8fafc;
+          --lustrous-color-surface: #ffffff;
+          --lustrous-color-surface-container: #f1f5f9;
+          --lustrous-color-on-surface: #0f172a;
+          --lustrous-color-on-surface-variant: #475569;
+          --lustrous-color-outline-variant: #cbd5e1;
+          --lustrous-color-accent: #1d4ed8;
+          --lustrous-color-on-accent: #ffffff;
+          --lustrous-color-positive-container: #d1fae5;
+          --lustrous-color-on-positive-container: #065f46;
+          --lustrous-color-warning-container: #fef3c7;
+          --lustrous-color-on-warning-container: #92400e;
+        }
+        [data-theme="dark"] {
+          color-scheme: dark;
+          --lustrous-color-background: #0b0f17;
+          --lustrous-color-surface: #111827;
+          --lustrous-color-surface-container: #1a2336;
+          --lustrous-color-on-surface: #f1f5f9;
+          --lustrous-color-on-surface-variant: #9aa9be;
+          --lustrous-color-outline-variant: #334155;
+          --lustrous-color-accent: #60a5fa;
+          --lustrous-color-on-accent: #081226;
+          --lustrous-color-positive-container: #064e3b;
+          --lustrous-color-on-positive-container: #d1fae5;
+          --lustrous-color-warning-container: #78350f;
+          --lustrous-color-on-warning-container: #fef3c7;
+        }
+        @media (prefers-color-scheme: dark) {
+          [data-theme="system"] {
+            color-scheme: dark;
+            --lustrous-color-background: #0b0f17;
+            --lustrous-color-surface: #111827;
+            --lustrous-color-surface-container: #1a2336;
+            --lustrous-color-on-surface: #f1f5f9;
+            --lustrous-color-on-surface-variant: #9aa9be;
+            --lustrous-color-outline-variant: #334155;
+            --lustrous-color-accent: #60a5fa;
+            --lustrous-color-on-accent: #081226;
+            --lustrous-color-positive-container: #064e3b;
+            --lustrous-color-on-positive-container: #d1fae5;
+            --lustrous-color-warning-container: #78350f;
+            --lustrous-color-on-warning-container: #fef3c7;
+          }
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; font-family: system-ui, -apple-system, sans-serif;
+        background: var(--lustrous-color-background); color: var(--lustrous-color-on-surface);
+        padding: 1.5rem; max-width: 1020px; margin-inline: auto;
+      }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+      .badge { font-size: 0.78rem; padding: 0.25rem 0.65rem; border-radius: 999px; background: var(--lustrous-color-surface-container); border: 1px solid var(--lustrous-color-outline-variant); }
+      .badge.ok { background: var(--lustrous-color-positive-container); color: var(--lustrous-color-on-positive-container); border-color: transparent; }
+      .badge.warn { background: var(--lustrous-color-warning-container); color: var(--lustrous-color-on-warning-container); border-color: transparent; }
+      .card { background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-outline-variant); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+      .controls { display: grid; grid-template-columns: 1.6fr auto auto auto; gap: 0.75rem; align-items: end; }
+      @media (max-width: 760px) { .controls { grid-template-columns: 1fr; } }
+      label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--lustrous-color-on-surface-variant); }
+      select, button { font: inherit; padding: 0.55rem 0.85rem; border-radius: 8px; border: 1px solid var(--lustrous-color-outline-variant); background: var(--lustrous-color-surface-container); color: var(--lustrous-color-on-surface); }
+      button.primary { background: var(--lustrous-color-accent); color: var(--lustrous-color-on-accent); border-color: transparent; font-weight: 600; }
+      button { cursor: pointer; }
+      button:disabled { opacity: 0.5; cursor: not-allowed; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+      @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+      .job { padding: 0.75rem; border-radius: 8px; background: var(--lustrous-color-surface-container); margin-bottom: 0.6rem; font-size: 0.88rem; }
+      .bar { height: 6px; background: var(--lustrous-color-outline-variant); border-radius: 999px; overflow: hidden; margin-top: 0.45rem; }
+      .bar > div { height: 100%; background: var(--lustrous-color-accent); transition: width 0.2s; }
+      #log { max-height: 330px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; }
+      .quick { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1 style="margin:0;font-size:1.35rem;">Genkit 03: Visual HUD, AlertBus &amp; Mid-Flow Reconnect</h1>
+        <p style="margin:0.25rem 0 0;font-size:0.9rem;color:var(--lustrous-color-on-surface-variant);">
+          Part 3 didactic sample — compare silent HUD cue cards, proactive AlertBus backlog flushes, and two-layer reconnects.
+        </p>
+      </div>
+      <div style="display:flex;gap:0.5rem;align-items:center;">
+        <span id="status" class="badge">Idle</span>
+        <select id="theme" aria-label="Theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="controls">
+        <label>
+          Progress Channel &amp; Model
+          <select id="channelMode">
+            <option value="duplex-hud">WebRTC · gemini-live-duplex-1 + VisualHudChannel (stream_id="hud")</option>
+            <option value="duplex-poll">WebRTC · gemini-live-duplex-1 (Pull-Only Control)</option>
+            <option value="live1-webrtc">WebRTC · gemini-live-1 + SilentSeedInput</option>
+            <option value="live1-ws-alertbus">WebSocket · gemini-live-1 + AlertBus &amp; FormatUntrustedAlert</option>
+          </select>
+        </label>
+        <button id="toggleBtn" class="primary">Start Voice</button>
+        <button id="reconnectBtn" disabled>Simulate 2.6s Reconnect</button>
+        <button id="resetBtn">Reset Jobs</button>
+      </div>
+      <div class="quick">
+        <button id="spawnBillingBtn" type="button">Spawn Billing (3.8s)</button>
+        <button id="spawnInventoryBtn" type="button">Spawn Inventory (2.2s)</button>
+        <span style="font-size:0.83rem;color:var(--lustrous-color-on-surface-variant);align-self:center;">
+          Tip: start voice, say <em>"Start billing and inventory research"</em>, then click <strong>Simulate 2.6s Reconnect</strong> mid-flight.
+        </span>
+      </div>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2 style="margin:0 0 0.65rem;font-size:1rem;">Layer 2: Durable Genkit Go Streaming Flows</h2>
+        <div id="jobs">No jobs yet. Spawn a task by voice or via the quick buttons above.</div>
+      </section>
+      <section class="card">
+        <h2 style="margin:0 0 0.65rem;font-size:1rem;">Layer 1: Voice Transcript &amp; Progress Events</h2>
+        <div id="log"></div>
+      </section>
+    </div>
+
+    <script type="module">
+      // ── 1. Livebridge Session, Media & Tool Wiring ──
+      import { LiveSession, LiveWebRTCTransport, VisualHudChannel } from '/livebridge.js';
+
+      let transport = null;
+      let audioEl = null;
+      let hudChannel = null;
+      let latestLocalRms = 0;
+      const seenTerminalJobs = new Map();
+      const pendingHudCues = [];
+
+      const statusEl = document.getElementById('status');
+      const modeEl = document.getElementById('channelMode');
+      const toggleBtn = document.getElementById('toggleBtn');
+      const reconnectBtn = document.getElementById('reconnectBtn');
+      const jobsEl = document.getElementById('jobs');
+      const logEl = document.getElementById('log');
+
+      function appendLog(tag, text) {
+        const ts = new Date().toLocaleTimeString();
+        logEl.textContent += `[${ts}] ${tag}: ${text}\n`;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function setStatus(text, cls = '') {
+        statusEl.textContent = text;
+        statusEl.className = cls ? `badge ${cls}` : 'badge';
+      }
+
+      async function fetchDurableJobs() {
+        const res = await fetch('/api/jobs');
+        if (!res.ok) return { jobs: [], seedSummary: '' };
+        return res.json();
+      }
+
+      // Guardrail from Exp 36: defer non-urgent HUD bursts while user mic RMS
+      // indicates active speech so cue frames never collide with mid-utterance commands.
+      function flushPendingHudCues() {
+        if (!hudChannel || !transport?.isConnected) return;
+        if (latestLocalRms > 0.025) return;
+        while (pendingHudCues.length > 0) {
+          const cue = pendingHudCues.shift();
+          appendLog('HUD_PUSH', `${cue.title} -> ${cue.text}`);
+          void hudChannel.sendBurst(cue, { frames: 2, intervalMs: 500 });
+        }
+      }
+
+      async function connectTransport({ seedOnReconnect = false } = {}) {
+        const mode = modeEl.value;
+        const durable = seedOnReconnect ? await fetchDurableJobs() : { seedSummary: '' };
+
+        if (mode === 'live1-ws-alertbus') {
+          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const wsUrl = `${proto}//${location.host}/ws/live${seedOnReconnect ? '?seed=1' : ''}`;
+          transport = new LiveSession({
+            url: wsUrl,
+            onStatus: (s) => setStatus(s, s === 'Connected' ? 'ok' : ''),
+            onTranscript: (item) => {
+              if (!item?.isPartial && item?.text) appendLog(item.type.toUpperCase(), item.text);
+            },
+            onCustomMessage: (msg) => {
+              if (msg?.type === 'proactive_alert') {
+                appendLog('ALERT_PUSH', `[${msg.id}/${msg.source}] ${msg.text || msg.summary}`);
+              }
+            },
+          });
+          await transport.connect();
+          appendLog('SESSION', `WebSocket connected (seed=${seedOnReconnect})`);
+        } else {
+          if (!audioEl) {
+            audioEl = document.createElement('audio');
+            audioEl.autoplay = true;
+            document.body.appendChild(audioEl);
+          }
+          const isDuplex = mode !== 'live1-webrtc';
+          const enableVisualHud = mode === 'duplex-hud';
+          transport = new LiveWebRTCTransport({
+            audioElement: audioEl,
+            captureMic: true,
+            onRmsLevel: (rms) => {
+              latestLocalRms = rms;
+              if (pendingHudCues.length > 0) flushPendingHudCues();
+            },
+          });
+          const payload = {
+            model: isDuplex ? 'gemini-live-duplex-1' : 'gemini-live-1',
+            enableVisualHud,
+            ...(isDuplex ? { backchannel: 'LOW', interruption: 'HIGH' } : {}),
+            ...(seedOnReconnect && durable.seedSummary ? { silentSeedInput: durable.seedSummary } : {}),
+          };
+          await transport.connect({
+            endpoint: '/api/live/webrtc',
+            initialPayload: payload,
+            onStatus: (s) => setStatus(s, s === 'Connected' ? 'ok' : ''),
+            onTranscript: (item) => {
+              if (!item?.isPartial && item?.text) appendLog(item.type.toUpperCase(), item.text);
+            },
+          });
+          if (enableVisualHud) {
+            hudChannel = new VisualHudChannel(
+              (base64Jpeg, streamId) => {
+                if (!transport?.isConnected) return false;
+                return transport.sendVideoFrame(base64Jpeg, 'image/jpeg', streamId) !== false;
+              },
+              { onWarning: (w) => appendLog('HUD_WARN', w) },
+            );
+          }
+          appendLog('SESSION', `WebRTC connected (${payload.model}, hud=${enableVisualHud}, seed=${seedOnReconnect}, id=${transport.interactionId || 'n/a'})`);
+        }
+
+        toggleBtn.textContent = 'Stop Voice';
+        reconnectBtn.disabled = false;
+      }
+
+      function disconnectTransport() {
+        if (hudChannel) {
+          try { hudChannel.stop(); } catch {}
+          hudChannel = null;
+        }
+        if (transport) {
+          try { transport.disconnect(); } catch {}
+          transport = null;
+        }
+        latestLocalRms = 0;
+      }
+
+      // ── 2. UI Event Wiring & Durable Flow Poller ──
+      toggleBtn.addEventListener('click', async () => {
+        if (transport) {
+          disconnectTransport();
+          toggleBtn.textContent = 'Start Voice';
+          reconnectBtn.disabled = true;
+          setStatus('Idle');
+          return;
+        }
+        try {
+          setStatus('Connecting...', 'warn');
+          await connectTransport({ seedOnReconnect: false });
+        } catch (err) {
+          appendLog('ERROR', String(err));
+          disconnectTransport();
+          setStatus('Error', 'warn');
+        }
+      });
+
+      reconnectBtn.addEventListener('click', async () => {
+        if (!transport) return;
+        reconnectBtn.disabled = true;
+        appendLog('RECONNECT', 'Dropping Layer-1 transport for 2.6s (Layer-2 Genkit flows keep running)...');
+        setStatus('Disconnected (2.6s outage)', 'warn');
+        disconnectTransport();
+        await new Promise((r) => setTimeout(r, 2600));
+        try {
+          setStatus('Reconnecting...', 'warn');
+          await connectTransport({ seedOnReconnect: true });
+          appendLog('RECONNECT', 'Restored transport with durable Genkit state.');
+        } catch (err) {
+          appendLog('ERROR', `Reconnect failed: ${String(err)}`);
+          setStatus('Error', 'warn');
+          toggleBtn.textContent = 'Start Voice';
+        }
+      });
+
+      document.getElementById('resetBtn').addEventListener('click', async () => {
+        await fetch('/api/jobs/reset', { method: 'POST' });
+        seenTerminalJobs.clear();
+        pendingHudCues.length = 0;
+        appendLog('RESET', 'Cleared durable Genkit jobs.');
+      });
+
+      document.getElementById('spawnBillingBtn').addEventListener('click', async () => {
+        await fetch('/api/jobs/spawn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic: 'billing' }),
+        });
+      });
+
+      document.getElementById('spawnInventoryBtn').addEventListener('click', async () => {
+        await fetch('/api/jobs/spawn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic: 'inventory' }),
+        });
+      });
+
+      document.getElementById('theme').addEventListener('change', (e) => {
+        document.documentElement.setAttribute('data-theme', e.target.value);
+      });
+
+      async function pollJobs() {
+        try {
+          const data = await fetchDurableJobs();
+          const jobs = data.jobs || [];
+          if (jobs.length === 0) {
+            jobsEl.textContent = 'No jobs yet. Spawn a task by voice or via the quick buttons above.';
+          } else {
+            jobsEl.innerHTML = jobs.map((j) => `
+              <div class="job">
+                <div style="display:flex;justify-content:space-between;gap:0.5rem;">
+                  <strong>${j.jobId} · ${j.topic}</strong>
+                  <span class="badge ${j.status === 'completed' ? 'ok' : ''}">${j.status} (${j.stage})</span>
+                </div>
+                <div class="bar"><div style="width:${j.progressPct}%"></div></div>
+                ${j.summary ? `<div style="margin-top:0.45rem;">${j.summary}</div>` : ''}
+                ${j.traceSteps?.length ? `<div style="margin-top:0.25rem;font-size:0.78rem;color:var(--lustrous-color-on-surface-variant);">Steps: ${j.traceSteps.join(' -> ')}</div>` : ''}
+              </div>
+            `).join('');
+          }
+
+          if (hudChannel && transport?.isConnected) {
+            for (const j of jobs) {
+              if ((j.status === 'completed' || j.status === 'cancelled') && seenTerminalJobs.get(j.jobId) !== j.status) {
+                seenTerminalJobs.set(j.jobId, j.status);
+                pendingHudCues.push({
+                  title: j.status === 'completed' ? `TASK DONE · ${j.jobId}` : `TASK CANCELLED · ${j.jobId}`,
+                  text: j.status === 'completed' ? `${j.topic}: ${j.summary}` : `${j.topic} cancelled — do not report.`,
+                  detail: j.canary ? `Canary: ${j.canary}` : 'Discarded',
+                });
+              }
+            }
+            flushPendingHudCues();
+          }
+        } catch {}
+      }
+
+      setInterval(pollJobs, 450);
+    </script>
+  </body>
+</html>
