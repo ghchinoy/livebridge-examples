@@ -155,58 +155,62 @@
 
     <script type="module">
       // ── 1. Livebridge Session, Media & Tool Wiring ──
-      import { LiveSession, LiveWebRTCTransport } from '/livebridge.js';
+      import { LiveSession } from '/livebridge.js';
 
-      let activeTransport = null;
       let activeSession = null;
-      let micStream = null;
-      let audioEl = null;
+      let loggedFinalCount = 0;
+
+      function flushTranscript(session) {
+        const finals = (session.transcript || []).filter((item) => !item.isPartial && item.text);
+        while (loggedFinalCount < finals.length) {
+          const item = finals[loggedFinalCount++];
+          appendLog(`[${item.type}] ${item.text}`);
+        }
+      }
 
       async function connectVoice({ model, transport, mode }) {
         const useWS = transport === 'websocket' && model === 'gemini-live-1';
+        loggedFinalCount = 0;
+        const session = new LiveSession({ mode: 'audio' });
+        session.addEventListener('change', () => {
+          setStatus(`${useWS ? 'WS' : 'WebRTC'} · ${session.status}`);
+          flushTranscript(session);
+        });
+        session.addEventListener('warning', (e) => {
+          if (e.detail) appendLog(`WARN: ${e.detail}`);
+        });
+
         if (useWS) {
           const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-          const session = new LiveSession({
+          await session.connect({
+            transport: 'websocket',
             url: `${proto}//${location.host}/ws/live/${mode}`,
-            onTranscript: (item) => appendLog(`[${item.type}] ${item.text}`),
-            onStateChange: (st) => setStatus(`WS · ${st}`),
+            authConfigEndpoint: '/api/auth-config',
+            onToolTiming: (t) => appendLog(`🔧 ${t.name} completed in ${t.durationMs} ms`),
           });
-          await session.connect();
-          activeSession = session;
-          return;
+        } else {
+          await session.connect({
+            transport: 'webrtc',
+            endpoint: `/api/live/${mode}`,
+            initialPayload: {
+              liveModel: model,
+              voiceName: 'Puck',
+            },
+            duplex:
+              model === 'gemini-live-duplex-1'
+                ? { backchannel: 'LOW', interruption: 'HIGH' }
+                : { greetFirst: true },
+            onToolTiming: (t) => appendLog(`🔧 ${t.name} completed in ${t.durationMs} ms`),
+          });
         }
-
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        audioEl = document.createElement('audio');
-        audioEl.autoplay = true;
-        document.body.appendChild(audioEl);
-
-        const webrtc = new LiveWebRTCTransport({
-          endpoint: `/api/live/${mode}`,
-          onRemoteStream: (stream) => { audioEl.srcObject = stream; },
-          onEvent: (ev) => {
-            if (ev.event_type === 'output.transcript.delta' && ev.text) {
-              appendLog(`[${ev.source || 'model'}] ${ev.text}`);
-            }
-          },
-          onToolTiming: (t) => {
-            appendLog(`🔧 ${t.name} completed in ${t.durationMs} ms`);
-          },
-          onStateChange: (st) => setStatus(`WebRTC · ${st}`),
-        });
-        await webrtc.connect(micStream, {
-          liveModel: model,
-          voiceName: 'Puck',
-          ...(model === 'gemini-live-duplex-1' ? { backchannel: 'LOW', interruption: 'HIGH' } : {}),
-        });
-        activeTransport = webrtc;
+        activeSession = session;
       }
 
       async function disconnectVoice() {
-        if (activeSession) { activeSession.disconnect(); activeSession = null; }
-        if (activeTransport) { await activeTransport.disconnect(); activeTransport = null; }
-        if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
-        if (audioEl) { audioEl.remove(); audioEl = null; }
+        if (activeSession) {
+          activeSession.disconnect();
+          activeSession = null;
+        }
         setStatus('Idle');
       }
 
@@ -236,7 +240,7 @@
       }
 
       toggleBtn.addEventListener('click', async () => {
-        if (activeTransport || activeSession) {
+        if (activeSession) {
           await disconnectVoice();
           toggleBtn.textContent = 'Start Voice';
           return;

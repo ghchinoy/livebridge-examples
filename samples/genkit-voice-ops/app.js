@@ -6,8 +6,6 @@
 
 import {
   LiveSession,
-  LiveWebRTCTransport,
-  VisualHudChannel,
   getSpeakerLabel,
   syncTranscriptLog,
 } from '/livebridge.js';
@@ -25,21 +23,14 @@ const jobsPane = document.getElementById('jobsPane');
 const decisionsPane = document.getElementById('decisionsPane');
 const tracesPane = document.getElementById('tracesPane');
 
-let wsSession = null;
-let rtcTransport = null;
+let session = null;
+let persistentMicStream = null;
 let hudChannel = null;
 let pollTimer = null;
 let seenCompleted = new Set();
-let transcriptItems = [];
 
 function setStatus(text) {
   statusBadge.textContent = text;
-}
-
-function appendTranscript(type, text) {
-  if (!text) return;
-  transcriptItems.push({ type, text, isPartial: false });
-  renderTranscript(transcriptItems);
 }
 
 function renderTranscript(items) {
@@ -79,12 +70,21 @@ async function refreshOps() {
       jobsPane.append(div);
 
       // Push non-urgent silent VisualHudChannel completion cards when on WebRTC.
-      if (hudChannel && j.status === 'completed' && !seenCompleted.has(j.jobId)) {
+      if (
+        hudChannel &&
+        session?.isConnected &&
+        j.status === 'completed' &&
+        !seenCompleted.has(j.jobId)
+      ) {
         seenCompleted.add(j.jobId);
-        hudChannel.sendCard({
-          title: `${j.jobId} (${j.topic}) Ready`,
-          body: j.summary || j.canary,
-        });
+        void hudChannel.sendBurst(
+          {
+            title: `${j.jobId} (${j.topic}) Ready`,
+            text: j.summary || j.canary || 'Completed',
+            detail: j.canary ? `Canary: ${j.canary}` : undefined,
+          },
+          { frames: 2, intervalMs: 500 },
+        );
       }
     }
     if (!data.jobs || data.jobs.length === 0) {
@@ -130,21 +130,30 @@ async function refreshOps() {
 }
 
 async function connect(seed = false) {
-  await disconnect();
+  await disconnect({ preserveMic: seed });
   const mode = transportSelect.value;
   setStatus('connecting...');
 
+  session = new LiveSession({
+    mode: 'audio',
+    workletUrl: '/pcm-processor.js',
+  });
+  session.addEventListener('change', () => {
+    if (!session) return;
+    setStatus(`${mode}: ${session.status}`);
+    renderTranscript(session.transcript || []);
+  });
+  session.addEventListener('warning', (e) => {
+    if (e.detail) setStatus(`warn: ${e.detail}`);
+  });
+
   if (mode === 'ws') {
     const wsURL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/live${seed ? '?seed=1' : ''}`;
-    wsSession = new LiveSession({
-      mode: 'audio',
-      workletUrl: '/pcm-processor.js',
+    await session.connect({
+      transport: 'websocket',
+      url: wsURL,
+      authConfigEndpoint: '/api/auth-config',
     });
-    wsSession.addEventListener('change', () => {
-      setStatus(`ws: ${wsSession.status}`);
-      renderTranscript(wsSession.transcript || []);
-    });
-    await wsSession.connect({ endpoint: wsURL });
   } else {
     let seedSummary = '';
     if (seed) {
@@ -154,22 +163,30 @@ async function connect(seed = false) {
         seedSummary = data.seedSummary || '';
       }
     }
-    rtcTransport = new LiveWebRTCTransport({
+    // Preserve one caller-owned MediaStream across two-layer WebRTC reconnects
+    // (livebridge v0.17.0 leaves caller-owned micStream tracks live on disconnect).
+    if (
+      !persistentMicStream ||
+      persistentMicStream.getTracks().every((t) => t.readyState === 'ended')
+    ) {
+      persistentMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    await session.connect({
+      transport: 'webrtc',
       endpoint: '/api/live/webrtc',
-      stopMicTracksOnDisconnect: false,
-      onEvent: (ev) => {
-        if (ev.event_type === 'output.transcript.delta' && ev.text) {
-          appendTranscript(ev.source === 'user' ? 'user' : 'assistant', ev.text);
-        }
+      webrtc: { micStream: persistentMicStream },
+      initialPayload: {
+        liveModel: 'gemini-live-duplex-1',
+        voiceName: 'Puck',
+      },
+      duplex: {
+        backchannel: 'LOW',
+        interruption: 'HIGH',
+        enableVisualHud: true,
+        ...(seedSummary ? { silentSeedInput: seedSummary } : {}),
       },
     });
-    await rtcTransport.connect({
-      model: 'gemini-live-duplex-1',
-      backchannel: 'LOW',
-      interruption: 'HIGH',
-      silentSeedInput: seedSummary || undefined,
-    });
-    hudChannel = new VisualHudChannel(rtcTransport);
+    hudChannel = session.createHudChannel();
     setStatus('webrtc: connected');
   }
 
@@ -180,19 +197,22 @@ async function connect(seed = false) {
   await refreshOps();
 }
 
-async function disconnect() {
+async function disconnect({ preserveMic = false } = {}) {
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
   }
-  hudChannel = null;
-  if (wsSession) {
-    await wsSession.disconnect();
-    wsSession = null;
+  if (hudChannel) {
+    hudChannel.stop();
+    hudChannel = null;
   }
-  if (rtcTransport) {
-    await rtcTransport.disconnect();
-    rtcTransport = null;
+  if (session) {
+    session.disconnect();
+    session = null;
+  }
+  if (!preserveMic && persistentMicStream) {
+    persistentMicStream.getTracks().forEach((t) => t.stop());
+    persistentMicStream = null;
   }
   connectBtn.disabled = false;
   disconnectBtn.disabled = true;
@@ -201,10 +221,10 @@ async function disconnect() {
 }
 
 connectBtn.addEventListener('click', () => connect(false));
-disconnectBtn.addEventListener('click', () => disconnect());
+disconnectBtn.addEventListener('click', () => disconnect({ preserveMic: false }));
 reconnectBtn.addEventListener('click', async () => {
   setStatus('simulating 2.6 s drop...');
-  await disconnect();
+  await disconnect({ preserveMic: true });
   await new Promise((r) => setTimeout(r, 2600));
   await connect(true);
 });

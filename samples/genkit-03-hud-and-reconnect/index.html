@@ -151,12 +151,13 @@
 
     <script type="module">
       // ── 1. Livebridge Session, Media & Tool Wiring ──
-      import { LiveSession, LiveWebRTCTransport, VisualHudChannel } from '/livebridge.js';
+      import { LiveSession } from '/livebridge.js';
 
-      let transport = null;
-      let audioEl = null;
+      let session = null;
+      let persistentMicStream = null;
       let hudChannel = null;
       let latestLocalRms = 0;
+      let loggedFinalCount = 0;
       const seenTerminalJobs = new Map();
       const pendingHudCues = [];
 
@@ -184,10 +185,18 @@
         return res.json();
       }
 
+      function flushTranscript(s) {
+        const finals = (s.transcript || []).filter((item) => !item.isPartial && item.text);
+        while (loggedFinalCount < finals.length) {
+          const item = finals[loggedFinalCount++];
+          appendLog(item.type.toUpperCase(), item.text);
+        }
+      }
+
       // Guardrail from Exp 36: defer non-urgent HUD bursts while user mic RMS
       // indicates active speech so cue frames never collide with mid-utterance commands.
       function flushPendingHudCues() {
-        if (!hudChannel || !transport?.isConnected) return;
+        if (!hudChannel || !session?.isConnected) return;
         if (latestLocalRms > 0.025) return;
         while (pendingHudCues.length > 0) {
           const cue = pendingHudCues.shift();
@@ -200,85 +209,87 @@
         const mode = modeEl.value;
         const durable = seedOnReconnect ? await fetchDurableJobs() : { seedSummary: '' };
 
+        loggedFinalCount = 0;
+        session = new LiveSession({ mode: 'audio' });
+        session.addEventListener('change', () => {
+          setStatus(session.status, session.isConnected ? 'ok' : '');
+          flushTranscript(session);
+        });
+        session.addEventListener('rms', (e) => {
+          latestLocalRms = e.detail || 0;
+          if (pendingHudCues.length > 0) flushPendingHudCues();
+        });
+        session.addEventListener('warning', (e) => {
+          if (e.detail) appendLog('WARN', e.detail);
+        });
+
         if (mode === 'live1-ws-alertbus') {
           const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
           const wsUrl = `${proto}//${location.host}/ws/live${seedOnReconnect ? '?seed=1' : ''}`;
-          transport = new LiveSession({
+          await session.connect({
+            transport: 'websocket',
             url: wsUrl,
-            onStatus: (s) => setStatus(s, s === 'Connected' ? 'ok' : ''),
-            onTranscript: (item) => {
-              if (!item?.isPartial && item?.text) appendLog(item.type.toUpperCase(), item.text);
-            },
-            onCustomMessage: (msg) => {
-              if (msg?.type === 'proactive_alert') {
-                appendLog('ALERT_PUSH', `[${msg.id}/${msg.source}] ${msg.text || msg.summary}`);
-              }
+            authConfigEndpoint: '/api/auth-config',
+            onProactiveAlert: (msg) => {
+              appendLog('ALERT_PUSH', `[${msg.id}/${msg.source}] ${msg.text || msg.summary}`);
             },
           });
-          await transport.connect();
           appendLog('SESSION', `WebSocket connected (seed=${seedOnReconnect})`);
         } else {
-          if (!audioEl) {
-            audioEl = document.createElement('audio');
-            audioEl.autoplay = true;
-            document.body.appendChild(audioEl);
+          // Reuse one caller-owned MediaStream across two-layer WebRTC reconnects
+          // (livebridge v0.17.0 preserves caller-owned micStream tracks on disconnect).
+          if (!persistentMicStream || persistentMicStream.getTracks().every((t) => t.readyState === 'ended')) {
+            persistentMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
           }
           const isDuplex = mode !== 'live1-webrtc';
           const enableVisualHud = mode === 'duplex-hud';
-          transport = new LiveWebRTCTransport({
-            audioElement: audioEl,
-            captureMic: true,
-            onRmsLevel: (rms) => {
-              latestLocalRms = rms;
-              if (pendingHudCues.length > 0) flushPendingHudCues();
-            },
-          });
-          const payload = {
-            model: isDuplex ? 'gemini-live-duplex-1' : 'gemini-live-1',
-            enableVisualHud,
-            ...(isDuplex ? { backchannel: 'LOW', interruption: 'HIGH' } : {}),
-            ...(seedOnReconnect && durable.seedSummary ? { silentSeedInput: durable.seedSummary } : {}),
-          };
-          await transport.connect({
+          const liveModel = isDuplex ? 'gemini-live-duplex-1' : 'gemini-live-1';
+          await session.connect({
+            transport: 'webrtc',
             endpoint: '/api/live/webrtc',
-            initialPayload: payload,
-            onStatus: (s) => setStatus(s, s === 'Connected' ? 'ok' : ''),
-            onTranscript: (item) => {
-              if (!item?.isPartial && item?.text) appendLog(item.type.toUpperCase(), item.text);
+            webrtc: { micStream: persistentMicStream },
+            initialPayload: {
+              liveModel,
+              voiceName: 'Puck',
+            },
+            duplex: {
+              enableVisualHud,
+              ...(isDuplex ? { backchannel: 'LOW', interruption: 'HIGH' } : { greetFirst: !seedOnReconnect }),
+              ...(seedOnReconnect && durable.seedSummary ? { silentSeedInput: durable.seedSummary } : {}),
             },
           });
           if (enableVisualHud) {
-            hudChannel = new VisualHudChannel(
-              (base64Jpeg, streamId) => {
-                if (!transport?.isConnected) return false;
-                return transport.sendVideoFrame(base64Jpeg, 'image/jpeg', streamId) !== false;
-              },
-              { onWarning: (w) => appendLog('HUD_WARN', w) },
-            );
+            hudChannel = session.createHudChannel({
+              onWarning: (w) => appendLog('HUD_WARN', w),
+            });
           }
-          appendLog('SESSION', `WebRTC connected (${payload.model}, hud=${enableVisualHud}, seed=${seedOnReconnect}, id=${transport.interactionId || 'n/a'})`);
+          appendLog('SESSION', `WebRTC connected (${liveModel}, hud=${enableVisualHud}, seed=${seedOnReconnect})`);
         }
 
         toggleBtn.textContent = 'Stop Voice';
         reconnectBtn.disabled = false;
       }
 
-      function disconnectTransport() {
+      function disconnectTransport({ preserveMic = false } = {}) {
         if (hudChannel) {
           try { hudChannel.stop(); } catch {}
           hudChannel = null;
         }
-        if (transport) {
-          try { transport.disconnect(); } catch {}
-          transport = null;
+        if (session) {
+          try { session.disconnect(); } catch {}
+          session = null;
+        }
+        if (!preserveMic && persistentMicStream) {
+          persistentMicStream.getTracks().forEach((t) => t.stop());
+          persistentMicStream = null;
         }
         latestLocalRms = 0;
       }
 
       // ── 2. UI Event Wiring & Durable Flow Poller ──
       toggleBtn.addEventListener('click', async () => {
-        if (transport) {
-          disconnectTransport();
+        if (session) {
+          disconnectTransport({ preserveMic: false });
           toggleBtn.textContent = 'Start Voice';
           reconnectBtn.disabled = true;
           setStatus('Idle');
@@ -289,17 +300,17 @@
           await connectTransport({ seedOnReconnect: false });
         } catch (err) {
           appendLog('ERROR', String(err));
-          disconnectTransport();
+          disconnectTransport({ preserveMic: false });
           setStatus('Error', 'warn');
         }
       });
 
       reconnectBtn.addEventListener('click', async () => {
-        if (!transport) return;
+        if (!session) return;
         reconnectBtn.disabled = true;
-        appendLog('RECONNECT', 'Dropping Layer-1 transport for 2.6s (Layer-2 Genkit flows keep running)...');
+        appendLog('RECONNECT', 'Dropping Layer-1 transport for 2.6s (Layer-2 Genkit flows & mic tracks stay live)...');
         setStatus('Disconnected (2.6s outage)', 'warn');
-        disconnectTransport();
+        disconnectTransport({ preserveMic: true });
         await new Promise((r) => setTimeout(r, 2600));
         try {
           setStatus('Reconnecting...', 'warn');
@@ -359,7 +370,7 @@
             `).join('');
           }
 
-          if (hudChannel && transport?.isConnected) {
+          if (hudChannel && session?.isConnected) {
             for (const j of jobs) {
               if ((j.status === 'completed' || j.status === 'cancelled') && seenTerminalJobs.get(j.jobId) !== j.status) {
                 seenTerminalJobs.set(j.jobId, j.status);

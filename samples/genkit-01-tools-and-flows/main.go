@@ -613,8 +613,8 @@ func newAppHandler(
 				},
 			})
 		}
-		mux.Handle("/ws/live/streaming", guard.ProtectHTTP(newWS(streamingReg)))
-		mux.Handle("/ws/live/blocking", guard.ProtectHTTP(newWS(blockingReg)))
+		mux.Handle("/ws/live/streaming", guard.ProtectWS(newWS(streamingReg)))
+		mux.Handle("/ws/live/blocking", guard.ProtectWS(newWS(blockingReg)))
 	}
 
 	mux.Handle("GET /api/jobs", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
