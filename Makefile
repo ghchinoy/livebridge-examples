@@ -35,7 +35,7 @@ help:
 	@echo "livebridge-examples — Makefile Commands"
 	@echo "---------------------------------------"
 	@echo "Run Interactively:"
-	@echo "  ./run.sh --list             - List all 6 external samples, stacks & ports"
+	@echo "  ./run.sh --list             - List all 10 external samples, stacks & ports"
 	@echo "  ./run.sh <sample>           - Launch Go backend + Vite frontend together"
 	@echo ""
 	@echo "TypeScript Package Source Switcher:"
@@ -46,7 +46,7 @@ help:
 	@echo "Quality Gates:"
 	@echo "  make install                - Install npm dependencies in all Vite frontends"
 	@echo "  make lint                   - gofmt -s, go vet, golangci-lint, tsc --noEmit"
-	@echo "  make test                   - Go race tests across all 6 samples"
+	@echo "  make test                   - Go race tests across all 10 samples"
 	@echo "  make build-fe               - Production Vite builds across Lit, Vanilla & React"
 	@echo "  make verify                 - Full lint + test + Go builds + Vite builds"
 
