@@ -17,7 +17,7 @@
 
 .PHONY: help install use-local use-tarball use-npm diagrams verify lint test test-go build-fe
 
-LUMINOUS_THEME ?= ../graphviz-style/theme/luminous.gvpr
+LUMINOUS_THEME ?= ../graphviz-style/theme/lustrous.gvpr
 DOT_SOURCES := $(wildcard docs/assets/*.dot)
 
 SAMPLES_GO := samples/visual-concierge samples/whiteboard-architect \

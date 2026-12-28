@@ -1,0 +1,89 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Two-layer Gemini Live + Genkit Go responsibility split and multimodal sidechannels.
+digraph genkit_voice_architecture {
+  label = "Gemini Live + Genkit Go · two-layer ownership & UI sidechannels";
+  rankdir = LR;
+  ranksep = 0.78;
+  nodesep = 0.44;
+  newrank = true;
+
+  subgraph cluster_browser {
+    label = "Browser tab · multimodal UI";
+
+    session [label="LiveSession\n(audio · transcript · toolCards)", class="cat-teal"];
+    hud     [label="VisualHudChannel\n(2-frame JPEG · RMS-gated)", class="badge code"];
+    chips   [label="Task Chips UI\n(stage · % · canary · cancel)", class="emphasis"];
+
+    session -> hud [style=invis];
+    hud -> chips [style=invis];
+    {rank=same; session; hud; chips;}
+  }
+
+  subgraph cluster_layer1 {
+    label = "Layer 1 · ephemeral voice edge (livebridge · droppable)";
+    class = "accent";
+
+    webrtc [label="WebRTC Handler\n(POST /tools · SilentSeed)", class="code"];
+    ws     [label="WebSocket Bridge\n(ToolRunner · Grounding)", class="code"];
+    reg    [label="FuncRegistry.Use\n(<10ms RPC · OTel · OwnerKey)", class="primary code"];
+    bus    [label="AlertBus\n(per-tenant · backlog)", class="store code"];
+
+    webrtc -> ws [style=invis];
+    reg -> bus [style=invis];
+    {rank=same; webrtc; ws;}
+    {rank=same; reg; bus;}
+  }
+
+  subgraph cluster_live {
+    label = "Gemini Live plane (acoustic floor)";
+
+    duplex [label="gemini-live-duplex-1\n(full-duplex WebRTC)", class="external"];
+    live1  [label="gemini-live-1\n(turn-based WebRTC / WS)", class="external"];
+
+    duplex -> live1 [style=invis];
+  }
+
+  subgraph cluster_layer2 {
+    label = "Layer 2 · durable Genkit Go runtime (process-scoped)";
+
+    coord  [label="GenkitJobCoordinator\n(jobs[jobID] · CancelFunc)", class="emphasis code"];
+    flow   [label="DefineStreamingFlow\n(flow.Stream · RunWithContext)", class="cat-violet code"];
+    prompt [label="Tier-2 Dotprompt\n(gemini-helium · strict JSON)", class="cat-cobalt code"];
+
+    {rank=same; flow; prompt;}
+  }
+
+  // Primary voice & RPC paths
+  session -> webrtc [label="WebRTC audio\n+ POST /tools", class="primary", dir=both];
+  session -> ws     [label="WS PCM + JSON\n(onToolCall · cancel)", class="primary", dir=both];
+  webrtc  -> duplex [label="Duplex SDP\n+ HUD stream", class="primary", dir=both];
+  ws      -> live1  [label="Bidi stream", class="primary", dir=both];
+
+  // Shared livebridge boundary
+  webrtc -> reg   [label="call_id"];
+  ws     -> reg   [label="call_id"];
+  reg    -> coord [label="spawn / cancel /\ncheck (<10ms)", class="invoke"];
+  coord  -> flow  [label="detached ctx", class="async"];
+  coord  -> prompt [label="embedded\n.prompt", class="async"];
+
+  // Multimodal sidechannels (progress -> UI & voice models)
+  flow  -> coord  [label="ResearchProgress\nchunks", class="weak", constraint=false];
+  coord -> bus    [label="OnProgress", class="async"];
+  bus   -> ws     [label="FormatUntrustedAlert\n+ proactive_alert card", class="async", constraint=false];
+  coord -> chips  [label="GET /api/ops or SSE stream (survives Layer-1 drop)", class="async", constraint=false];
+  chips -> hud    [label="on complete", class="weak", constraint=false];
+  hud   -> webrtc [label="stream_id=hud\n(silent cue)", class="weak"];
+}

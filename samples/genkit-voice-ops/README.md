@@ -4,6 +4,16 @@ Single-binary Zero-Node Go reference application combining all four parts of the
 
 ## Architecture
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/assets/genkit-voice-architecture-dark.webp">
+  <img alt="Two-layer Gemini Live and Genkit Go ownership split and multimodal UI sidechannels" src="../../docs/assets/genkit-voice-architecture-light.webp">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/assets/genkit-cancellation-lifecycle-dark.webp">
+  <img alt="Multi-tool tracking and cancellation comparing wire RPC cancellation with semantic Genkit streaming flow aborts" src="../../docs/assets/genkit-cancellation-lifecycle-light.webp">
+</picture>
+
 ```text
 Browser (index.html + /app.js + /livebridge.js + /pcm-processor.js under script-src 'self')
   ├── WebRTC  (/api/live/webrtc -> gemini-live-duplex-1, VisualHudChannel + SilentSeedInput)

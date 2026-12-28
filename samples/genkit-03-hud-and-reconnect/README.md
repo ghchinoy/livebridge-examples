@@ -2,6 +2,11 @@
 
 Part 3 didactic companion sample for the **Gemini Live + Genkit Go Best Practices** series.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/assets/genkit-voice-architecture-dark.webp">
+  <img alt="Two-layer Gemini Live and Genkit Go ownership split and multimodal UI sidechannels" src="../../docs/assets/genkit-voice-architecture-light.webp">
+</picture>
+
 ## What This Sample Demonstrates
 
 1. **Two-Layer Session State** — `Coordinator` owns the in-process `genkit.Genkit` runtime and `researchSubtaskFlow` (`genkit.DefineStreamingFlow`) goroutines detached from ephemeral HTTP/WebRTC/WebSocket request contexts.

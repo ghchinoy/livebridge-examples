@@ -107,6 +107,18 @@ Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/live
   <img alt="Fast voice edge paired with Gemini Managed Agents sandbox and write-only credentials egress proxy" src="docs/assets/managed-agents-split-light.webp">
 </picture>
 
+### Two-Layer Gemini Live + Genkit Go Ownership & Multimodal Sidechannels (`genkit-*`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/genkit-voice-architecture-dark.webp">
+  <img alt="Two-layer Gemini Live and Genkit Go ownership split across WebRTC, WebSocket, FuncRegistry.Use, AlertBus, VisualHudChannel, and browser task chips" src="docs/assets/genkit-voice-architecture-light.webp">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/genkit-cancellation-lifecycle-dark.webp">
+  <img alt="Concurrent multi-tool tracking comparing wire-level ToolCallCancellation against semantic Genkit streaming flow cancellation via context.CancelFunc" src="docs/assets/genkit-cancellation-lifecycle-light.webp">
+</picture>
+
 ---
 
 ## Switching `@ghchinoy/livebridge` Source (`npm` / `local` / `tarball`)

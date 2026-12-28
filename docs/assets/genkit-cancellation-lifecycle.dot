@@ -1,0 +1,97 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Concurrent multi-tool tracking: wire-level RPC cancellation vs. semantic Genkit flow abort.
+digraph genkit_cancellation_lifecycle {
+  label = "Multi-tool tracking & cancellation · wire RPC vs. semantic flow abort";
+  rankdir = LR;
+  ranksep = 0.74;
+  nodesep = 0.38;
+  newrank = true;
+
+  subgraph cluster_turn {
+    label = "Voice turn · overlapping asks";
+
+    user  [label="Caller speech\n(billing · shipping · inventory)", class="terminal"];
+    model [label="Gemini Live\n(issues call_id per ask)", class="external"];
+  }
+
+  subgraph cluster_rpc {
+    label = "Layer 1 · livebridge RPC (<10ms)";
+    class = "accent";
+
+    wire_cut [label="ToolCallCancellation\n(mid-RPC barge-in)", class="badge warning"];
+    dispatch [label="ToolRunner / Handler\n(tracks active call_id)", class="primary code"];
+    handle   [label="Return job handle\n({job_id, running})", class="code"];
+  }
+
+  subgraph cluster_flows {
+    label = "Layer 2 · durable Genkit streaming flows (2–6.5s)";
+    margin = 18;
+
+    task_a  [label="TASK-A · billing\n(3.8s · fetch → synth)", class="cat-cobalt"];
+    task_b  [label="TASK-B · shipping\n(6.5s · mid-flight)", class="cat-amber"];
+    task_c  [label="TASK-C · inventory\n(2.2s · survives drop)", class="cat-emerald"];
+
+    done_a  [label="Completed\n(ALFA-402 · 100%)", class="positive"];
+    abort_b [label="Cancelled\n(0 bytes to model)", class="error"];
+    done_c  [label="Completed\n(GAMA-315 · 100%)", class="positive"];
+
+    cancel_cmd [label="cancel_research_task\n(later voice turn)", class="badge code"];
+
+    task_a -> task_b [style=invis];
+    task_b -> task_c [style=invis];
+    done_a -> abort_b [style=invis];
+    abort_b -> done_c [style=invis];
+
+    {rank=same; task_a; task_b; task_c;}
+    {rank=same; done_a; abort_b; done_c;}
+  }
+
+  subgraph cluster_sidechannels {
+    label = "Multimodal state delivery";
+
+    hud_out  [label="VisualHudChannel\n(Duplex 1 · silent cue)", class="code"];
+    ui_chips [label="Browser Task Chips\n(live % + cancelled pill)", class="emphasis"];
+    bus_out  [label="AlertBus Backlog\n(Live 1 · spoken + card)", class="store code"];
+
+    hud_out -> ui_chips [style=invis];
+    ui_chips -> bus_out [style=invis];
+    {rank=same; hud_out; ui_chips; bus_out;}
+  }
+
+  // Turn + fast RPC
+  user     -> model    [label="audio", class="primary"];
+  model    -> dispatch [label="3 parallel calls", class="primary"];
+  wire_cut -> dispatch [label="cancels active\nRPC only", class="cut warning"];
+  dispatch -> handle   [label="1–8ms", class="primary"];
+  handle   -> model    [label="floor free", class="weak", constraint=false];
+
+  // Background Genkit flows
+  handle -> task_a [label="flow.Stream", class="async cat-cobalt"];
+  handle -> task_b [class="async cat-amber"];
+  handle -> task_c [class="async cat-emerald"];
+
+  task_a     -> done_a  [label="25% → 75% → 100%", class="positive"];
+  cancel_cmd -> task_b  [label="CancelFunc()", class="cut error"];
+  task_b     -> abort_b [label="stepCtx.Done()", class="cut error"];
+  task_c     -> done_c  [label="reconnect-safe", class="positive"];
+
+  // Zero-crossing fan-out to UI & voice models
+  done_a  -> hud_out  [label="Duplex 1", class="async"];
+  done_a  -> ui_chips [class="async"];
+  abort_b -> ui_chips [class="async error"];
+  done_c  -> ui_chips [class="async"];
+  done_c  -> bus_out  [label="Live 1 WS", class="async"];
+}

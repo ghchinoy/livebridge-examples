@@ -7,6 +7,11 @@ This sample requires **zero Node/npm build steps** (it serves `/livebridge.js` f
 * **`gemini-live-duplex-1`** (Full-Duplex WebRTC) vs. **`gemini-live-1`** (Turn-Based WebRTC or WebSocket)
 * **Non-blocking `genkit.DefineStreamingFlow`** (`spawn_research_task`, `<5 ms` dispatch) vs. **blocking `flow.Run`** (`run_research_task`, `2–6 s` inline stall)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/assets/genkit-cancellation-lifecycle-dark.webp">
+  <img alt="Multi-tool tracking and cancellation comparing wire RPC cancellation with semantic Genkit streaming flow aborts" src="../../docs/assets/genkit-cancellation-lifecycle-light.webp">
+</picture>
+
 ## Quickstart
 
 ```bash
