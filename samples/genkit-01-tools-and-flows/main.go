@@ -543,6 +543,23 @@ func buildBlockingRegistry(c *Coordinator) *livebridge.FuncRegistry {
 
 // ── 4. livebridge HTTP Server (WebRTC + WebSocket) ───────────────────────────
 
+func guardSameOriginPost(origins *livebridge.OriginPolicy, requireJSON bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origins != nil && !origins.Allows(r) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		if requireJSON {
+			ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+			if !strings.HasPrefix(ct, "application/json") {
+				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newAppHandler(
 	intClient *interactions.Client,
 	wsConnector livebridge.Connector,
@@ -551,7 +568,10 @@ func newAppHandler(
 ) http.Handler {
 	origins := livebridge.NewOriginPolicyFromEnv()
 	if guard == nil {
-		guard = auth.NewServerGuard(auth.ServerGuardConfig{MaxConcurrentSessions: defaultMaxSessions})
+		guard = auth.NewServerGuard(auth.ServerGuardConfig{
+			MaxConcurrentSessions: defaultMaxSessions,
+			EnableAuthConfig:      true,
+		})
 	}
 
 	streamingReg := buildStreamingRegistry(coord)
@@ -575,6 +595,7 @@ func newAppHandler(
 			ClientDuplexPolicy: interactions.ClientDuplexPolicy{
 				AllowBackchannel:  true,
 				AllowInterruption: true,
+				AllowGreetFirst:   true,
 			},
 			OnToolCall: func(ev interactions.ToolCallEvent) {
 				slog.Info("webrtc tool call", "mode", label, "tool", ev.Tool, "execMs", ev.ExecMs, "isError", ev.IsError)
@@ -621,13 +642,13 @@ func newAppHandler(
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"jobs": coord.snapshot()})
 	})))
-	mux.Handle("POST /api/jobs/reset", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	mux.Handle("POST /api/jobs/reset", guard.ProtectHTTP(guardSameOriginPost(origins, false, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		coord.reset()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
-	})))
+	}))))
 
-	return mux
+	return guard.GuardMux(mux)
 }
 
 func main() {
@@ -651,16 +672,11 @@ func main() {
 	defer coord.reset()
 
 	intClient := &interactions.Client{APIKey: apiKey, Logger: slog.Default()}
-
-	var wsConnector livebridge.Connector
-	if pool, err := livebridge.NewClientPoolFromEnv(); err == nil {
-		wsConnector = pool
-	} else {
-		slog.Warn("WebSocket connector unavailable (WebRTC still active)", "err", err)
-	}
+	wsConnector := livebridge.NewGeminiAPIClientPool(apiKey, "")
 
 	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
 		MaxConcurrentSessions: defaultMaxSessions,
+		EnableAuthConfig:      true,
 	})
 	if err != nil {
 		log.Fatal(err)

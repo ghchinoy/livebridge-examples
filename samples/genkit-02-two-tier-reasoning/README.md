@@ -16,7 +16,9 @@ go run .
 genkit start -- go run .
 ```
 
-Open **http://localhost:8099**, click **Start Voice**, and say:
+Open the one-time loopback bootstrap URL printed to stderr (for example `http://127.0.0.1:8099/?bootstrap=<token>`), click **Start Voice**, and say:
 > *"We have a P1 checkout latency spike in eu-west-1 with a 4.2 percent error rate, and the last deploy was 18 minutes ago during a Friday freeze window. Check the release policy."*
 
-Watch the right pane capture the spoken acknowledgement in ~1.2 s while the left pane populates the strictly schema-validated `PolicyDecision` JSON (`RB-EU-409`, `IMMEDIATE_AUTO_ROLLBACK`, `VP-ONCALL`, `PRIYA-SRE`, `12 min`) alongside `genkitTraceId`, `interactionId`, and `callId` from `livebridge v0.16.0`.
+Watch the right pane capture the spoken acknowledgement in ~1.2 s while the left pane populates the strictly schema-validated `PolicyDecision` JSON (`RB-EU-409`, `IMMEDIATE_AUTO_ROLLBACK`, `VP-ONCALL`, `PRIYA-SRE`, `12 min`) alongside `genkitTraceId`, `interactionId`, and `callId` from `livebridge`.
+
+> **Scope note:** Parts 1–3 are single-user local didactic tutorials with in-process state; for multi-user Cloud Run / IAP deployments with `auth.OwnerKey` tenant isolation, see Part 4 ([`genkit-voice-ops`](../genkit-voice-ops/)).

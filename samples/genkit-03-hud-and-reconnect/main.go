@@ -543,6 +543,23 @@ func buildRegistry(c *Coordinator) *livebridge.FuncRegistry {
 
 // ── 4. HTTP Mux (WebRTC HUD/Pull + WebSocket AlertBus + Durable Jobs API) ────
 
+func guardSameOriginPost(origins *livebridge.OriginPolicy, requireJSON bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origins != nil && !origins.Allows(r) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		if requireJSON {
+			ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+			if !strings.HasPrefix(ct, "application/json") {
+				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newAppHandler(
 	webrtcClient *interactions.Client,
 	wsConnector livebridge.Connector,
@@ -552,7 +569,10 @@ func newAppHandler(
 ) http.Handler {
 	origins := livebridge.NewOriginPolicyFromEnv()
 	if guard == nil {
-		guard = auth.NewServerGuard(auth.ServerGuardConfig{MaxConcurrentSessions: defaultMaxSessions})
+		guard = auth.NewServerGuard(auth.ServerGuardConfig{
+			MaxConcurrentSessions: defaultMaxSessions,
+			EnableAuthConfig:      true,
+		})
 	}
 	reg := buildRegistry(coord)
 
@@ -576,6 +596,7 @@ func newAppHandler(
 			AllowInterruption:    true,
 			AllowSilentSeedInput: true,
 			AllowVisualHUD:       true,
+			AllowGreetFirst:      true,
 		},
 	})
 
@@ -624,12 +645,12 @@ func newAppHandler(
 			"seedSummary": coord.seedSummary(),
 		})
 	})))
-	mux.Handle("POST /api/jobs/reset", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	mux.Handle("POST /api/jobs/reset", guard.ProtectHTTP(guardSameOriginPost(origins, false, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		coord.reset()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
-	})))
-	mux.Handle("POST /api/jobs/spawn", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}))))
+	mux.Handle("POST /api/jobs/spawn", guard.ProtectHTTP(guardSameOriginPost(origins, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Topic string `json:"topic"`
 		}
@@ -640,9 +661,9 @@ func newAppHandler(
 		st := coord.spawn(body.Topic)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
-	})))
+	}))))
 
-	return mux
+	return guard.GuardMux(mux)
 }
 
 func main() {
@@ -672,15 +693,11 @@ func main() {
 		}
 	})
 
-	var wsConnector livebridge.Connector
-	if pool, err := livebridge.NewClientPoolFromEnv(); err == nil {
-		wsConnector = pool
-	} else {
-		slog.Warn("WebSocket connector unavailable (WebRTC remains active)", "err", err)
-	}
+	wsConnector := livebridge.NewGeminiAPIClientPool(apiKey, "")
 
 	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
 		MaxConcurrentSessions: defaultMaxSessions,
+		EnableAuthConfig:      true,
 	})
 	if err != nil {
 		log.Fatalf("auth guard: %v", err)

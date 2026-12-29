@@ -80,8 +80,11 @@ var appJS []byte
 var promptsFS embed.FS
 
 const (
-	defaultMaxSessions = 32
-	strictCSPHeader    = "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: https://generativelanguage.googleapis.com; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+	defaultMaxSessions       = 32
+	maxConcurrentPolicyEvals = 4
+	maxRetainedDecisions     = 32
+	maxTenants               = 64
+	strictCSPHeader          = "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: https://generativelanguage.googleapis.com; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
 	voicePersona = `You are a hardened Site Reliability Engineering voice operations assistant backed by Genkit Go tools.
 1. For concurrent research (billing, shipping, inventory), call spawn_research_task, cancel_research_task, and check_all_tasks. Never report cancelled task findings.
@@ -255,8 +258,10 @@ type TraceRecord struct {
 
 type tenantStore struct {
 	ownerKey   string
+	lastSeen   time.Time
 	jobs       map[string]*jobEntry
 	decisions  map[string]*DecisionRecord
+	decOrder   []string
 	decCancels map[string]context.CancelFunc
 	decSeq     int
 	traces     []TraceRecord
@@ -331,6 +336,7 @@ type OpsCoordinator struct {
 	evalTool   *ai.ToolAction[EvaluatePolicyInput, EvaluatePolicyAck]
 	getTool    *ai.ToolAction[GetDecisionInput, GetDecisionOutput]
 	ticketTool *ai.ToolAction[FetchTicketInput, FetchTicketOutput]
+	policySem  chan struct{}
 
 	mu      sync.Mutex
 	tenants map[string]*tenantStore
@@ -352,6 +358,7 @@ func newOpsCoordinator(ctx context.Context, apiKey string) *OpsCoordinator {
 		rootCtx:      ctx,
 		g:            g,
 		policyPrompt: genkit.LookupDataPrompt[PolicyQuery, PolicyDecision](g, "incident_policy"),
+		policySem:    make(chan struct{}, maxConcurrentPolicyEvals),
 		tenants:      make(map[string]*tenantStore),
 	}
 
@@ -540,7 +547,10 @@ func newOpsCoordinator(ctx context.Context, apiKey string) *OpsCoordinator {
 		"evaluate_incident_policy",
 		"Dispatches incident parameters to the embedded googleai/gemini-helium Dotprompt for deterministic PolicyDecision JSON evaluation in <5 ms.",
 		func(tc *ai.ToolContext, in EvaluatePolicyInput) (EvaluatePolicyAck, error) {
-			rec := c.spawnPolicy(ownerFromToolCtx(tc), PolicyQuery(in))
+			rec, err := c.spawnPolicy(ownerFromToolCtx(tc), PolicyQuery(in))
+			if err != nil {
+				return EvaluatePolicyAck{}, err
+			}
 			return EvaluatePolicyAck{
 				JobID:    rec.JobID,
 				Status:   rec.Status,
@@ -612,17 +622,37 @@ func (c *OpsCoordinator) tenantLocked(owner string) *tenantStore {
 	if owner == "" {
 		owner = "anonymous"
 	}
+	now := time.Now()
 	t, ok := c.tenants[owner]
-	if !ok {
-		t = &tenantStore{
-			ownerKey:   owner,
-			jobs:       make(map[string]*jobEntry),
-			decisions:  make(map[string]*DecisionRecord),
-			decCancels: make(map[string]context.CancelFunc),
-			alerts:     livebridge.NewAlertBus(16),
-		}
-		c.tenants[owner] = t
+	if ok {
+		t.lastSeen = now
+		return t
 	}
+	if len(c.tenants) >= maxTenants {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, candidate := range c.tenants {
+			if len(candidate.decCancels) > 0 {
+				continue
+			}
+			if oldestKey == "" || candidate.lastSeen.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = candidate.lastSeen
+			}
+		}
+		if oldestKey != "" {
+			delete(c.tenants, oldestKey)
+		}
+	}
+	t = &tenantStore{
+		ownerKey:   owner,
+		lastSeen:   now,
+		jobs:       make(map[string]*jobEntry),
+		decisions:  make(map[string]*DecisionRecord),
+		decCancels: make(map[string]context.CancelFunc),
+		alerts:     livebridge.NewAlertBus(16),
+	}
+	c.tenants[owner] = t
 	return t
 }
 
@@ -725,7 +755,23 @@ func (c *OpsCoordinator) cancelTask(owner, query string) (JobState, bool) {
 	return st, true
 }
 
-func (c *OpsCoordinator) spawnPolicy(owner string, q PolicyQuery) DecisionRecord {
+func evictOldestDecisionsLocked(t *tenantStore) {
+	for len(t.decisions) > maxRetainedDecisions && len(t.decOrder) > 0 {
+		oldest := t.decOrder[0]
+		t.decOrder = t.decOrder[1:]
+		if rec, ok := t.decisions[oldest]; ok && rec.Status != "running" {
+			delete(t.decisions, oldest)
+			delete(t.decCancels, oldest)
+		}
+	}
+}
+
+func (c *OpsCoordinator) spawnPolicy(owner string, q PolicyQuery) (DecisionRecord, error) {
+	select {
+	case c.policySem <- struct{}{}:
+	default:
+		return DecisionRecord{}, fmt.Errorf("too many concurrent policy evaluations (max %d); retry shortly", maxConcurrentPolicyEvals)
+	}
 	jobCtx, cancel := context.WithTimeout(c.rootCtx, 25*time.Second)
 
 	c.mu.Lock()
@@ -741,11 +787,21 @@ func (c *OpsCoordinator) spawnPolicy(owner string, q PolicyQuery) DecisionRecord
 	}
 	t.decisions[id] = rec
 	t.decCancels[id] = cancel
+	t.decOrder = append(t.decOrder, id)
+	evictOldestDecisionsLocked(t)
 	bus := t.alerts
+	cp := *rec
 	c.mu.Unlock()
 
 	go func() {
-		defer cancel()
+		defer func() {
+			cancel()
+			<-c.policySem
+			c.mu.Lock()
+			delete(t.decCancels, id)
+			evictOldestDecisionsLocked(t)
+			c.mu.Unlock()
+		}()
 		start := time.Now()
 		streamCh := c.policyFlow.Stream(jobCtx, q)
 		for val, err := range streamCh {
@@ -789,7 +845,7 @@ func (c *OpsCoordinator) spawnPolicy(owner string, q PolicyQuery) DecisionRecord
 		}
 	}()
 
-	return *rec
+	return cp, nil
 }
 
 func (c *OpsCoordinator) recordTrace(owner string, rec TraceRecord) {
@@ -841,8 +897,10 @@ func (c *OpsCoordinator) snapshotTraces(owner string) []TraceRecord {
 }
 
 func (c *OpsCoordinator) seedSummary(owner string) string {
-	jobs := c.snapshotJobs(owner)
-	decs := c.snapshotDecisions(owner)
+	return seedSummaryFrom(c.snapshotJobs(owner), c.snapshotDecisions(owner))
+}
+
+func seedSummaryFrom(jobs []JobState, decs []DecisionRecord) string {
 	if len(jobs) == 0 && len(decs) == 0 {
 		return "No durable background Genkit tasks or policy decisions yet."
 	}
@@ -887,6 +945,7 @@ func (c *OpsCoordinator) resetTenant(owner string) {
 	}
 	t.jobs = make(map[string]*jobEntry)
 	t.decisions = make(map[string]*DecisionRecord)
+	t.decOrder = nil
 	t.decCancels = make(map[string]context.CancelFunc)
 	t.traces = nil
 }
@@ -1060,6 +1119,23 @@ func withStrictCSP(next http.Handler) http.Handler {
 	})
 }
 
+func guardSameOriginPost(origins *livebridge.OriginPolicy, requireJSON bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origins != nil && !origins.Allows(r) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		if requireJSON {
+			ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+			if !strings.HasPrefix(ct, "application/json") {
+				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newAppHandler(
 	webrtcClient *interactions.Client,
 	wsConnector livebridge.Connector,
@@ -1068,7 +1144,10 @@ func newAppHandler(
 ) http.Handler {
 	origins := livebridge.NewOriginPolicyFromEnv()
 	if guard == nil {
-		guard = auth.NewServerGuard(auth.ServerGuardConfig{MaxConcurrentSessions: defaultMaxSessions})
+		guard = auth.NewServerGuard(auth.ServerGuardConfig{
+			MaxConcurrentSessions: defaultMaxSessions,
+			EnableAuthConfig:      true,
+		})
 	}
 	reg := buildRegistry(coord)
 
@@ -1092,6 +1171,7 @@ func newAppHandler(
 			AllowInterruption:    true,
 			AllowSilentSeedInput: true,
 			AllowVisualHUD:       true,
+			AllowGreetFirst:      true,
 		},
 		OnSessionStart: func(ev interactions.SessionStartEvent) {
 			slog.Info("webrtc session started", "model", ev.Model, "mode", ev.Mode, "serverTools", ev.ServerTools)
@@ -1104,40 +1184,30 @@ func newAppHandler(
 		},
 	})
 
-	// Cache one WebSocket FixedHandler per authenticated auth.OwnerKey so each
-	// tenant receives its own isolated AlertBus backlog across reconnects.
-	var (
-		wsMu       sync.Mutex
-		wsByTenant = make(map[string]http.Handler)
-	)
-	tenantWSHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		owner := auth.OwnerKey(r.Context())
-		wsMu.Lock()
-		h, ok := wsByTenant[owner]
-		if !ok {
-			h = livebridge.NewFixedHandler(livebridge.FixedHandlerConfig{
-				Connector:    wsConnector,
-				OriginPolicy: origins,
-				Registry:     reg,
-				AlertBus:     coord.alertBusFor(owner),
-				FormatAlert:  formatProgressAlert,
-				SpecFromRequest: func(req *http.Request, base livebridge.SessionSpec) (livebridge.SessionSpec, error) {
-					if req.URL.Query().Get("seed") == "1" {
-						base.GroundingContext = coord.seedSummary(auth.OwnerKey(req.Context()))
-					}
-					return base, nil
-				},
-				Spec: livebridge.SessionSpec{
-					Mode:              livebridge.ModeAudio,
-					Model:             interactions.ModelLive,
-					VoiceName:         "Puck",
-					SystemInstruction: voicePersona,
-				},
-			})
-			wsByTenant[owner] = h
-		}
-		wsMu.Unlock()
-		h.ServeHTTP(w, r)
+	// Use a single NewFixedHandler with SessionSetup to attach each tenant's
+	// isolated AlertBus on demand without caching handlers per tenant.
+	tenantWSHandler := livebridge.NewFixedHandler(livebridge.FixedHandlerConfig{
+		Connector:    wsConnector,
+		OriginPolicy: origins,
+		Registry:     reg,
+		FormatAlert:  formatProgressAlert,
+		SpecFromRequest: func(req *http.Request, base livebridge.SessionSpec) (livebridge.SessionSpec, error) {
+			if req.URL.Query().Get("seed") == "1" {
+				base.GroundingContext = coord.seedSummary(auth.OwnerKey(req.Context()))
+			}
+			return base, nil
+		},
+		SessionSetup: func(_ context.Context, req *http.Request, _ livebridge.SessionSpec) (livebridge.SessionHooks, error) {
+			return livebridge.SessionHooks{
+				AlertBus: coord.alertBusFor(auth.OwnerKey(req.Context())),
+			}, nil
+		},
+		Spec: livebridge.SessionSpec{
+			Mode:              livebridge.ModeAudio,
+			Model:             interactions.ModelLive,
+			VoiceName:         "Puck",
+			SystemInstruction: voicePersona,
+		},
 	})
 
 	mux := http.NewServeMux()
@@ -1171,22 +1241,24 @@ func newAppHandler(
 
 	mux.Handle("GET /api/ops", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		owner := auth.OwnerKey(r.Context())
+		jobs := coord.snapshotJobs(owner)
+		decs := coord.snapshotDecisions(owner)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"engine":      "genkit-go",
 			"ownerHash":   auth.OwnerHash(r.Context()),
-			"jobs":        coord.snapshotJobs(owner),
-			"decisions":   coord.snapshotDecisions(owner),
+			"jobs":        jobs,
+			"decisions":   decs,
 			"traces":      coord.snapshotTraces(owner),
-			"seedSummary": coord.seedSummary(owner),
+			"seedSummary": seedSummaryFrom(jobs, decs),
 		})
 	})))
-	mux.Handle("POST /api/ops/reset", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /api/ops/reset", guard.ProtectHTTP(guardSameOriginPost(origins, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		coord.resetTenant(auth.OwnerKey(r.Context()))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
-	})))
-	mux.Handle("POST /api/ops/spawn", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}))))
+	mux.Handle("POST /api/ops/spawn", guard.ProtectHTTP(guardSameOriginPost(origins, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Topic string `json:"topic"`
 		}
@@ -1197,9 +1269,9 @@ func newAppHandler(
 		st := coord.spawnTask(auth.OwnerKey(r.Context()), body.Topic)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
-	})))
+	}))))
 
-	return withStrictCSP(mux)
+	return withStrictCSP(guard.GuardMux(mux))
 }
 
 func main() {
@@ -1220,15 +1292,11 @@ func main() {
 	coord := newOpsCoordinator(ctx, apiKey)
 	defer coord.closeAll()
 
-	var wsConnector livebridge.Connector
-	if pool, err := livebridge.NewClientPoolFromEnv(); err == nil {
-		wsConnector = pool
-	} else {
-		slog.Warn("WebSocket connector unavailable (WebRTC remains active)", "err", err)
-	}
+	wsConnector := livebridge.NewGeminiAPIClientPool(apiKey, "")
 
 	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
 		MaxConcurrentSessions: defaultMaxSessions,
+		EnableAuthConfig:      true,
 	})
 	if err != nil {
 		log.Fatalf("auth guard: %v", err)

@@ -27,6 +27,7 @@ let session = null;
 let persistentMicStream = null;
 let hudChannel = null;
 let pollTimer = null;
+let opsPollInFlight = false;
 let seenCompleted = new Set();
 
 function setStatus(text) {
@@ -55,7 +56,10 @@ function renderTranscript(items) {
   });
 }
 
-async function refreshOps() {
+async function refreshOps(force = false) {
+  if (opsPollInFlight) return;
+  if (!force && document.hidden) return;
+  opsPollInFlight = true;
   try {
     const res = await fetch('/api/ops');
     if (!res.ok) return;
@@ -126,6 +130,8 @@ async function refreshOps() {
     }
   } catch {
     // Polling retry on transient disconnect.
+  } finally {
+    opsPollInFlight = false;
   }
 }
 
@@ -193,8 +199,8 @@ async function connect(seed = false) {
   connectBtn.disabled = true;
   disconnectBtn.disabled = false;
   reconnectBtn.disabled = false;
-  pollTimer = setInterval(refreshOps, 1200);
-  await refreshOps();
+  pollTimer = setInterval(() => void refreshOps(), 1200);
+  await refreshOps(true);
 }
 
 async function disconnect({ preserveMic = false } = {}) {
@@ -234,12 +240,16 @@ spawnBtn.addEventListener('click', async () => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ topic: 'billing' }),
   });
-  await refreshOps();
+  await refreshOps(true);
 });
 resetBtn.addEventListener('click', async () => {
   seenCompleted = new Set();
   await fetch('/api/ops/reset', { method: 'POST' });
-  await refreshOps();
+  await refreshOps(true);
 });
 
-refreshOps();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && session) void refreshOps(true);
+});
+
+void refreshOps(true);

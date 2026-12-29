@@ -235,3 +235,78 @@ func TestGracefulSIGTERMDrainWithGenkit(t *testing.T) {
 		t.Fatal("RunHTTPServer hung after context cancellation")
 	}
 }
+
+func TestHardeningHostGuardOriginChecksAndAuthConfig(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	coord := newOpsCoordinator(ctx, "test-placeholder")
+	defer coord.closeAll()
+
+	boot := auth.NewLoopbackBootstrap(auth.LoopbackBootstrapConfig{})
+	guard := auth.NewServerGuard(auth.ServerGuardConfig{
+		Bootstrap:             boot,
+		MaxConcurrentSessions: 4,
+		EnableAuthConfig:      true,
+	})
+	srv := httptest.NewServer(newAppHandler(nil, nil, coord, guard))
+	defer srv.Close()
+
+	// 1. DNS rebinding on /healthz must return 421 Misdirected Request.
+	rebindReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/healthz", nil)
+	rebindReq.Host = "evil.example"
+	rebindResp, err := http.DefaultClient.Do(rebindReq)
+	if err != nil {
+		t.Fatalf("rebind /healthz: %v", err)
+	}
+	_ = rebindResp.Body.Close()
+	if rebindResp.StatusCode != http.StatusMisdirectedRequest {
+		t.Fatalf("rebind /healthz = %d, want 421", rebindResp.StatusCode)
+	}
+
+	// Authenticate client via one-time loopback bootstrap.
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{
+		Jar:           jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	bootResp, err := client.Get(boot.BootstrapURL(srv.URL))
+	if err != nil {
+		t.Fatalf("bootstrap redeem: %v", err)
+	}
+	_ = bootResp.Body.Close()
+
+	// 2. /api/auth-config must be mounted and return 200.
+	cfgResp, err := client.Get(srv.URL + "/api/auth-config")
+	if err != nil {
+		t.Fatalf("GET /api/auth-config: %v", err)
+	}
+	_ = cfgResp.Body.Close()
+	if cfgResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/auth-config = %d, want 200", cfgResp.StatusCode)
+	}
+
+	// 3. Cross-origin POST /api/ops/reset must return 403 Forbidden.
+	csrfReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/ops/reset", nil)
+	csrfReq.Header.Set("Origin", "https://evil.example")
+	csrfResp, err := client.Do(csrfReq)
+	if err != nil {
+		t.Fatalf("cross-origin POST /api/ops/reset: %v", err)
+	}
+	_ = csrfResp.Body.Close()
+	if csrfResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin POST /api/ops/reset = %d, want 403", csrfResp.StatusCode)
+	}
+
+	// 4. Non-JSON POST /api/ops/spawn must return 415 Unsupported Media Type.
+	badCTReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/ops/spawn", strings.NewReader(`{"topic":"billing"}`))
+	badCTReq.Header.Set("Content-Type", "text/plain")
+	badCTResp, err := client.Do(badCTReq)
+	if err != nil {
+		t.Fatalf("non-JSON POST /api/ops/spawn: %v", err)
+	}
+	_ = badCTResp.Body.Close()
+	if badCTResp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("non-JSON POST /api/ops/spawn = %d, want 415", badCTResp.StatusCode)
+	}
+}

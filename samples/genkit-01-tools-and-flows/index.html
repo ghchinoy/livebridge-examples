@@ -29,6 +29,7 @@
           --lustrous-color-on-surface: #0f172a;
           --lustrous-color-on-surface-variant: #475569;
           --lustrous-color-outline-variant: #cbd5e1;
+          --lustrous-color-control-border: #64748b;
           --lustrous-color-accent: #1d4ed8;
           --lustrous-color-on-accent: #ffffff;
           --lustrous-color-positive-container: #d1fae5;
@@ -44,6 +45,7 @@
           --lustrous-color-on-surface: #f1f5f9;
           --lustrous-color-on-surface-variant: #9aa9be;
           --lustrous-color-outline-variant: #334155;
+          --lustrous-color-control-border: #64748b;
           --lustrous-color-accent: #60a5fa;
           --lustrous-color-on-accent: #081226;
           --lustrous-color-positive-container: #064e3b;
@@ -73,22 +75,25 @@
       body {
         margin: 0; font-family: system-ui, -apple-system, sans-serif;
         background: var(--lustrous-color-background); color: var(--lustrous-color-on-surface);
-        padding: 1.5rem; max-width: 960px; margin-inline: auto;
+        padding: clamp(0.75rem, 3vw, 1.5rem); max-width: 960px; margin-inline: auto;
       }
       header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
-      .badge { font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--lustrous-color-surface-container); border: 1px solid var(--lustrous-color-outline-variant); }
-      .card { background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-outline-variant); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
-      .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; align-items: end; }
-      label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--lustrous-color-on-surface-variant); }
-      select, button { font: inherit; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid var(--lustrous-color-outline-variant); background: var(--lustrous-color-surface-container); color: var(--lustrous-color-on-surface); }
+      .badge { font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--lustrous-color-surface-container); border: 1px solid var(--lustrous-color-control-border); }
+      .card { background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-outline-variant); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; min-width: 0; }
+      .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 0.75rem; align-items: end; }
+      .controls > *, .grid > * { min-width: 0; }
+      label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--lustrous-color-on-surface-variant); min-width: 0; }
+      select, button { font: inherit; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid var(--lustrous-color-control-border); background: var(--lustrous-color-surface-container); color: var(--lustrous-color-on-surface); max-width: 100%; }
+      select { width: 100%; }
       button.primary { background: var(--lustrous-color-accent); color: var(--lustrous-color-on-accent); border-color: transparent; font-weight: 600; cursor: pointer; }
       button { cursor: pointer; }
+      button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--lustrous-color-accent); outline-offset: 2px; }
       .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
       @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
       .job { padding: 0.65rem; border-radius: 8px; background: var(--lustrous-color-surface-container); margin-bottom: 0.5rem; font-size: 0.88rem; }
-      .bar { height: 6px; background: var(--lustrous-color-outline-variant); border-radius: 999px; overflow: hidden; margin-top: 0.4rem; }
+      .bar { height: 8px; background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-control-border); border-radius: 999px; overflow: hidden; margin-top: 0.4rem; }
       .bar > div { height: 100%; background: var(--lustrous-color-accent); transition: width 0.2s; }
-      #log { max-height: 300px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; }
+      #log { max-height: 300px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
@@ -100,7 +105,7 @@
         </p>
       </div>
       <div style="display:flex;gap:0.5rem;align-items:center;">
-        <span id="status" class="badge">Idle</span>
+        <span id="status" class="badge" role="status" aria-live="polite">Idle</span>
         <select id="theme" aria-label="Theme">
           <option value="system">System</option>
           <option value="light">Light</option>
@@ -109,7 +114,8 @@
       </div>
     </header>
 
-    <section class="card">
+    <main>
+    <section class="card" aria-label="Session controls">
       <div class="controls">
         <label>
           Model
@@ -149,9 +155,10 @@
       </section>
       <section class="card">
         <h2 style="margin:0 0 0.65rem;font-size:1rem;">Transcript &amp; Tool Latency</h2>
-        <div id="log"></div>
+        <div id="log" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Transcript and tool latency log" tabindex="0"></div>
       </section>
     </div>
+    </main>
 
     <script type="module">
       // ── 1. Livebridge Session, Media & Tool Wiring ──
@@ -204,9 +211,11 @@
           });
         }
         activeSession = session;
+        startPolling();
       }
 
       async function disconnectVoice() {
+        stopPolling();
         if (activeSession) {
           activeSession.disconnect();
           activeSession = null;
@@ -267,7 +276,21 @@
         await pollJobs();
       });
 
-      async function pollJobs() {
+      let pollTimer = null;
+      let pollInFlight = false;
+
+      function startPolling() {
+        if (!pollTimer) pollTimer = setInterval(() => void pollJobs(), 600);
+        void pollJobs();
+      }
+      function stopPolling() {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      }
+
+      async function pollJobs(force = false) {
+        if (pollInFlight) return;
+        if (!force && document.hidden) return;
+        pollInFlight = true;
         try {
           const res = await fetch('/api/jobs');
           if (!res.ok) return;
@@ -281,13 +304,17 @@
             <div class="job">
               <div><strong>${j.jobId}</strong> · ${j.topic} · <em>${j.status}</em> (${j.stage}, ${j.progressPct}%)</div>
               ${j.summary ? `<div style="margin-top:0.25rem;">${j.summary}</div>` : ''}
-              <div class="bar"><div style="width:${j.progressPct}%"></div></div>
+              <div class="bar" role="progressbar" aria-label="${j.jobId} ${j.topic} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${j.progressPct}"><div style="width:${j.progressPct}%"></div></div>
             </div>
           `).join('');
-        } catch {}
+        } catch {} finally {
+          pollInFlight = false;
+        }
       }
-      setInterval(pollJobs, 500);
-      pollJobs();
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && activeSession) void pollJobs(true);
+      });
+      void pollJobs(true);
     </script>
   </body>
 </html>

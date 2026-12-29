@@ -64,8 +64,10 @@ var indexHTML []byte
 var promptsFS embed.FS
 
 const (
-	defaultMaxSessions = 16
-	twoTierPersona     = `You are a concise release policy voice coordinator backed by a Genkit Go Tier-2 policy engine (evaluate_incident_policy, get_policy_decision).
+	defaultMaxSessions       = 16
+	maxConcurrentPolicyEvals = 4
+	maxRetainedDecisions     = 32
+	twoTierPersona           = `You are a concise release policy voice coordinator backed by a Genkit Go Tier-2 policy engine (evaluate_incident_policy, get_policy_decision).
 When the caller reports an incident, immediately call evaluate_incident_policy with the extracted parameters and briefly confirm you are checking the policy.
 Never guess policy codes yourself. When asked for the final decision, call get_policy_decision and concisely read the exact decision_code, rollback_authority, incident_commander, and escalation_sla_minutes.`
 
@@ -143,14 +145,16 @@ type DecisionRecord struct {
 }
 
 type PolicyAdvisor struct {
-	g        *genkit.Genkit
-	prompt   *ai.DataPrompt[PolicyQuery, PolicyDecision]
-	flow     *core.Flow[PolicyQuery, PolicyDecision, PolicyProgress]
-	evalTool *ai.ToolAction[EvaluatePolicyInput, EvaluatePolicyAck]
-	getTool  *ai.ToolAction[GetDecisionInput, GetDecisionOutput]
+	g         *genkit.Genkit
+	prompt    *ai.DataPrompt[PolicyQuery, PolicyDecision]
+	flow      *core.Flow[PolicyQuery, PolicyDecision, PolicyProgress]
+	evalTool  *ai.ToolAction[EvaluatePolicyInput, EvaluatePolicyAck]
+	getTool   *ai.ToolAction[GetDecisionInput, GetDecisionOutput]
+	policySem chan struct{}
 
 	mu      sync.Mutex
 	seq     int
+	order   []string
 	records map[string]*DecisionRecord
 	cancels map[string]context.CancelFunc
 }
@@ -168,10 +172,11 @@ func newPolicyAdvisor(ctx context.Context, apiKey string) *PolicyAdvisor {
 	dp := genkit.LookupDataPrompt[PolicyQuery, PolicyDecision](g, "incident_policy")
 
 	a := &PolicyAdvisor{
-		g:       g,
-		prompt:  dp,
-		records: make(map[string]*DecisionRecord),
-		cancels: make(map[string]context.CancelFunc),
+		g:         g,
+		prompt:    dp,
+		policySem: make(chan struct{}, maxConcurrentPolicyEvals),
+		records:   make(map[string]*DecisionRecord),
+		cancels:   make(map[string]context.CancelFunc),
 	}
 
 	a.flow = genkit.DefineStreamingFlow(
@@ -216,7 +221,10 @@ func newPolicyAdvisor(ctx context.Context, apiKey string) *PolicyAdvisor {
 			if toolCtx != nil && toolCtx.Context != nil {
 				meta, _ = livebridge.ToolCallContextFrom(toolCtx.Context)
 			}
-			rec := a.spawn(PolicyQuery(in), meta)
+			rec, err := a.spawn(PolicyQuery(in), meta)
+			if err != nil {
+				return EvaluatePolicyAck{}, err
+			}
 			return EvaluatePolicyAck{
 				JobID:    rec.JobID,
 				Status:   rec.Status,
@@ -270,7 +278,23 @@ func validateDecision(d PolicyDecision) bool {
 		d.EscalationSLAMinutes > 0
 }
 
-func (a *PolicyAdvisor) spawn(q PolicyQuery, meta livebridge.ToolCallContext) DecisionRecord {
+func (a *PolicyAdvisor) evictOldestLocked() {
+	for len(a.records) > maxRetainedDecisions && len(a.order) > 0 {
+		oldest := a.order[0]
+		a.order = a.order[1:]
+		if rec, ok := a.records[oldest]; ok && rec.Status != "running" {
+			delete(a.records, oldest)
+			delete(a.cancels, oldest)
+		}
+	}
+}
+
+func (a *PolicyAdvisor) spawn(q PolicyQuery, meta livebridge.ToolCallContext) (DecisionRecord, error) {
+	select {
+	case a.policySem <- struct{}{}:
+	default:
+		return DecisionRecord{}, fmt.Errorf("too many concurrent policy evaluations (max %d); retry shortly", maxConcurrentPolicyEvals)
+	}
 	flowCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 
 	a.mu.Lock()
@@ -287,12 +311,21 @@ func (a *PolicyAdvisor) spawn(q PolicyQuery, meta livebridge.ToolCallContext) De
 	}
 	a.records[jobID] = rec
 	a.cancels[jobID] = cancel
+	a.order = append(a.order, jobID)
+	a.evictOldestLocked()
 	cp := *rec
 	a.mu.Unlock()
 
 	started := time.Now()
 	go func() {
-		defer cancel()
+		defer func() {
+			cancel()
+			<-a.policySem
+			a.mu.Lock()
+			delete(a.cancels, jobID)
+			a.evictOldestLocked()
+			a.mu.Unlock()
+		}()
 		for chunk, err := range a.flow.Stream(flowCtx, q) {
 			a.mu.Lock()
 			cur, ok := a.records[jobID]
@@ -324,7 +357,7 @@ func (a *PolicyAdvisor) spawn(q PolicyQuery, meta livebridge.ToolCallContext) De
 		}
 	}()
 
-	return cp
+	return cp, nil
 }
 
 func (a *PolicyAdvisor) attachTrace(jobID, traceID string) {
@@ -346,6 +379,7 @@ func (a *PolicyAdvisor) reset() {
 	}
 	a.records = make(map[string]*DecisionRecord)
 	a.cancels = make(map[string]context.CancelFunc)
+	a.order = nil
 	a.seq = 0
 }
 
@@ -413,6 +447,16 @@ func buildTwoTierRegistry(a *PolicyAdvisor) *livebridge.FuncRegistry {
 
 // ── 4. livebridge HTTP Server (Two-Tier vs. Solo Baseline) ───────────────────
 
+func guardSameOriginPost(origins *livebridge.OriginPolicy, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origins != nil && !origins.Allows(r) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newAppHandler(
 	intClient *interactions.Client,
 	advisor *PolicyAdvisor,
@@ -420,7 +464,10 @@ func newAppHandler(
 ) http.Handler {
 	origins := livebridge.NewOriginPolicyFromEnv()
 	if guard == nil {
-		guard = auth.NewServerGuard(auth.ServerGuardConfig{MaxConcurrentSessions: defaultMaxSessions})
+		guard = auth.NewServerGuard(auth.ServerGuardConfig{
+			MaxConcurrentSessions: defaultMaxSessions,
+			EnableAuthConfig:      true,
+		})
 	}
 
 	twoTierHandler := guard.ProtectHTTP(interactions.NewWebRTCHandler(interactions.WebRTCHandlerConfig{
@@ -439,6 +486,7 @@ func newAppHandler(
 			AllowBackchannel:  true,
 			AllowInterruption: true,
 			AllowVisualHUD:    true,
+			AllowGreetFirst:   true,
 		},
 		OnToolCall: func(ev interactions.ToolCallEvent) {
 			slog.Info("two-tier tool call", "tool", ev.Tool, "execMs", ev.ExecMs, "isError", ev.IsError)
@@ -462,6 +510,7 @@ func newAppHandler(
 		ClientDuplexPolicy: interactions.ClientDuplexPolicy{
 			AllowBackchannel:  true,
 			AllowInterruption: true,
+			AllowGreetFirst:   true,
 		},
 	}))
 
@@ -483,13 +532,13 @@ func newAppHandler(
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"decisions": advisor.snapshot()})
 	})))
-	mux.Handle("POST /api/decisions/reset", guard.ProtectHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	mux.Handle("POST /api/decisions/reset", guard.ProtectHTTP(guardSameOriginPost(origins, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		advisor.reset()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
-	})))
+	}))))
 
-	return mux
+	return guard.GuardMux(mux)
 }
 
 func main() {
@@ -513,6 +562,7 @@ func main() {
 	intClient := &interactions.Client{APIKey: apiKey, Logger: slog.Default()}
 	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
 		MaxConcurrentSessions: defaultMaxSessions,
+		EnableAuthConfig:      true,
 	})
 	if err != nil {
 		log.Fatal(err)

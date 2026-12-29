@@ -24,7 +24,9 @@ go run .
 genkit start -- go run .
 ```
 
-Open **http://localhost:8098** and click **Start Voice**.
+Open the one-time loopback bootstrap URL printed to stderr (for example `http://127.0.0.1:8098/?bootstrap=<token>`) and click **Start Voice**.
+
+> **Scope note:** Parts 1–3 are single-user local didactic tutorials with in-process state; for multi-user Cloud Run / IAP deployments with `auth.OwnerKey` tenant isolation, see Part 4 ([`genkit-voice-ops`](../genkit-voice-ops/)).
 
 ## 60-Second Walkthrough
 

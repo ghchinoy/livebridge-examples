@@ -31,7 +31,7 @@ Browser (index.html + /app.js + /livebridge.js + /pcm-processor.js under script-
 ```bash
 export GEMINI_API_KEY="your-gemini-api-key"
 go run .
-# Open http://127.0.0.1:8101
+# Open the one-time loopback bootstrap URL printed to stderr (http://127.0.0.1:8101/?bootstrap=<token>)
 ```
 
 Or launch alongside the Genkit Developer UI (`http://localhost:4000`) to inspect OpenTelemetry span trees live:

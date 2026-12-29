@@ -29,6 +29,7 @@
           --lustrous-color-on-surface: #0f172a;
           --lustrous-color-on-surface-variant: #475569;
           --lustrous-color-outline-variant: #cbd5e1;
+          --lustrous-color-control-border: #64748b;
           --lustrous-color-accent: #1d4ed8;
           --lustrous-color-on-accent: #ffffff;
         }
@@ -40,6 +41,7 @@
           --lustrous-color-on-surface: #f1f5f9;
           --lustrous-color-on-surface-variant: #9aa9be;
           --lustrous-color-outline-variant: #334155;
+          --lustrous-color-control-border: #64748b;
           --lustrous-color-accent: #60a5fa;
           --lustrous-color-on-accent: #081226;
         }
@@ -61,18 +63,21 @@
       body {
         margin: 0; font-family: system-ui, -apple-system, sans-serif;
         background: var(--lustrous-color-background); color: var(--lustrous-color-on-surface);
-        padding: 1.5rem; max-width: 980px; margin-inline: auto;
+        padding: clamp(0.75rem, 3vw, 1.5rem); max-width: 980px; margin-inline: auto;
       }
       header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
-      .badge { font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--lustrous-color-surface-container); border: 1px solid var(--lustrous-color-outline-variant); }
-      .card { background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-outline-variant); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
-      .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.75rem; align-items: end; }
-      label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--lustrous-color-on-surface-variant); }
-      select, button { font: inherit; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid var(--lustrous-color-outline-variant); background: var(--lustrous-color-surface-container); color: var(--lustrous-color-on-surface); cursor: pointer; }
+      .badge { font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--lustrous-color-surface-container); border: 1px solid var(--lustrous-color-control-border); }
+      .card { background: var(--lustrous-color-surface); border: 1px solid var(--lustrous-color-outline-variant); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; min-width: 0; }
+      .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 0.75rem; align-items: end; }
+      .controls > *, .grid > * { min-width: 0; }
+      label { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; color: var(--lustrous-color-on-surface-variant); min-width: 0; }
+      select, button { font: inherit; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid var(--lustrous-color-control-border); background: var(--lustrous-color-surface-container); color: var(--lustrous-color-on-surface); cursor: pointer; max-width: 100%; }
+      select { width: 100%; }
       button.primary { background: var(--lustrous-color-accent); color: var(--lustrous-color-on-accent); border-color: transparent; font-weight: 600; }
+      button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--lustrous-color-accent); outline-offset: 2px; }
       .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
       @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
-      pre { margin: 0; padding: 0.75rem; border-radius: 8px; background: var(--lustrous-color-surface-container); font-size: 0.8rem; overflow-x: auto; max-height: 320px; }
+      pre { margin: 0; padding: 0.75rem; border-radius: 8px; background: var(--lustrous-color-surface-container); font-size: 0.8rem; overflow: auto; max-height: 320px; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
@@ -84,7 +89,7 @@
         </p>
       </div>
       <div style="display:flex;gap:0.5rem;align-items:center;">
-        <span id="status" class="badge">Idle</span>
+        <span id="status" class="badge" role="status" aria-live="polite">Idle</span>
         <select id="theme" aria-label="Theme">
           <option value="system">System</option>
           <option value="light">Light</option>
@@ -93,7 +98,8 @@
       </div>
     </header>
 
-    <section class="card">
+    <main>
+    <section class="card" aria-label="Session controls">
       <div class="controls">
         <label>
           Voice Model (Tier 1)
@@ -122,13 +128,14 @@
     <div class="grid">
       <section class="card">
         <h2 style="margin:0 0 0.65rem;font-size:1rem;">Structured PolicyDecision JSON (Tier 2)</h2>
-        <pre id="decisions">No structured decisions yet. (Solo voice mode produces zero structured JSON.)</pre>
+        <pre id="decisions" role="region" aria-label="Structured PolicyDecision JSON" tabindex="0">No structured decisions yet. (Solo voice mode produces zero structured JSON.)</pre>
       </section>
       <section class="card">
         <h2 style="margin:0 0 0.65rem;font-size:1rem;">Live Transcript &amp; Tool Timings</h2>
-        <pre id="log"></pre>
+        <pre id="log" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Live transcript and tool timings" tabindex="0"></pre>
       </section>
     </div>
+    </main>
 
     <script type="module">
       // ── 1. Livebridge Session, Media & Tool Wiring ──
@@ -169,9 +176,11 @@
               : { greetFirst: true },
           onToolTiming: (t) => appendLog(`🔧 ${t.name} (${t.durationMs} ms)`),
         });
+        startPolling();
       }
 
       async function disconnectVoice() {
+        stopPolling();
         if (session) {
           session.disconnect();
           session = null;
@@ -220,7 +229,21 @@
         await pollDecisions();
       });
 
-      async function pollDecisions() {
+      let pollTimer = null;
+      let pollInFlight = false;
+
+      function startPolling() {
+        if (!pollTimer) pollTimer = setInterval(() => void pollDecisions(), 700);
+        void pollDecisions(true);
+      }
+      function stopPolling() {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      }
+
+      async function pollDecisions(force = false) {
+        if (pollInFlight) return;
+        if (!force && document.hidden) return;
+        pollInFlight = true;
         try {
           const res = await fetch('/api/decisions');
           if (!res.ok) return;
@@ -229,10 +252,14 @@
           decisionsEl.textContent = list.length
             ? JSON.stringify(list, null, 2)
             : 'No structured decisions yet. (Solo voice mode produces zero structured JSON.)';
-        } catch {}
+        } catch {} finally {
+          pollInFlight = false;
+        }
       }
-      setInterval(pollDecisions, 600);
-      pollDecisions();
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && session) void pollDecisions(true);
+      });
+      void pollDecisions(true);
     </script>
   </body>
 </html>

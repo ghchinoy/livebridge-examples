@@ -29,8 +29,10 @@ Or from the repository root:
 ./run.sh genkit-03-hud-and-reconnect
 ```
 
-Open the printed loopback bootstrap URL on `http://127.0.0.1:8100`. To inspect live OpenTelemetry spans for `researchSubtaskFlow` and bridged tools in the Genkit Developer UI (`http://localhost:4000`), run:
+Open the one-time loopback bootstrap URL printed to stderr (for example `http://127.0.0.1:8100/?bootstrap=<token>`). To inspect live OpenTelemetry spans for `researchSubtaskFlow` and bridged tools in the Genkit Developer UI (`http://localhost:4000`), run:
 
 ```bash
 genkit start -- go run .
 ```
+
+> **Scope note:** Parts 1–3 are single-user local didactic tutorials with in-process state; for multi-user Cloud Run / IAP deployments with `auth.OwnerKey` tenant isolation, see Part 4 ([`genkit-voice-ops`](../genkit-voice-ops/)).
