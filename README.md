@@ -2,7 +2,7 @@
 
 [![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://github.com/ghchinoy/livebridge)
 [![npm @ghchinoy/livebridge](https://img.shields.io/npm/v/@ghchinoy/livebridge?logo=npm&color=CB3837)](https://www.npmjs.com/package/@ghchinoy/livebridge)
-[![livebridge v0.17.0](https://img.shields.io/badge/livebridge-v0.17.0-3178C6)](https://github.com/ghchinoy/livebridge/releases/tag/v0.17.0)
+[![livebridge v0.17.1](https://img.shields.io/badge/livebridge-v0.17.1-3178C6)](https://github.com/ghchinoy/livebridge/releases/tag/v0.17.1)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 Multi-framework external showcase and release-canary applications built on [`github.com/ghchinoy/livebridge`](https://github.com/ghchinoy/livebridge) and [`@ghchinoy/livebridge`](https://www.npmjs.com/package/@ghchinoy/livebridge) across **Lit 3**, **Vanilla TypeScript**, **React 19**, **Zero-Node Go**, and **[Gemini Managed Agents](https://aistudio.google.com/docs/managed-agents-quickstart)**—consuming the published packages directly from `proxy.golang.org` and `npmjs.com` with zero `go.work` or `replace` directives.
@@ -69,23 +69,25 @@ Use `./run.sh` to start any sample's Go backend and Vite dev server together wit
 ./run.sh --list
 
 # Launch any sample interactively:
-./run.sh visual-concierge      # -> http://localhost:5181 (Lit 3 + Avatar + Camera/Screen)
-./run.sh whiteboard-architect  # -> http://localhost:5182 (Vanilla TS + Shared Canvas)
-./run.sh bilingual-coach         # -> http://localhost:5183 (React 19 + Roleplay & VAD)
-./run.sh pocket-briefing         # -> http://localhost:8094 (Zero-Node Go + Inbox AlertBus)
-./run.sh antigravity-voice-desk       # -> http://localhost:5185 (Gemini 3.8 Live + Managed Agents)
-./run.sh tone-director                # -> http://localhost:5186 (Lit 3 + Duplex WebRTC + Decisions 2)
-./run.sh genkit-01-tools-and-flows    # -> http://localhost:8098 (Zero-Node Go + Genkit Streaming Flows)
-./run.sh genkit-02-two-tier-reasoning # -> http://localhost:8099 (Zero-Node Go + Genkit Dotprompt Tier-2)
-./run.sh genkit-03-hud-and-reconnect  # -> http://localhost:8100 (Zero-Node Go + HUD / AlertBus Reconnect)
-./run.sh genkit-voice-ops             # -> http://localhost:8101 (Zero-Node Go + Hardened Genkit Flagship)
+# Note: samples protected by auth.ServerGuard (pocket-briefing, antigravity-voice-desk,
+# tone-director, and genkit-*) print a one-time loopback bootstrap URL to stderr on startup.
+./run.sh visual-concierge             # -> http://localhost:5181 (Lit 3 + Avatar + Camera/Screen)
+./run.sh whiteboard-architect         # -> http://localhost:5182 (Vanilla TS + Shared Canvas)
+./run.sh bilingual-coach              # -> http://localhost:5183 (React 19 + Roleplay & VAD)
+./run.sh pocket-briefing              # -> printed bootstrap URL on :8094 (Zero-Node Go + Inbox AlertBus)
+./run.sh antigravity-voice-desk       # -> printed bootstrap URL -> http://localhost:5185 (Gemini 3.8 Live + Managed Agents)
+./run.sh tone-director                # -> printed bootstrap URL -> http://localhost:5186 (Lit 3 + Duplex WebRTC + Decisions 2)
+./run.sh genkit-01-tools-and-flows    # -> printed bootstrap URL on :8098 (Zero-Node Go + Genkit Streaming Flows)
+./run.sh genkit-02-two-tier-reasoning # -> printed bootstrap URL on :8099 (Zero-Node Go + Genkit Dotprompt Tier-2)
+./run.sh genkit-03-hud-and-reconnect  # -> printed bootstrap URL on :8100 (Zero-Node Go + HUD / AlertBus Reconnect)
+./run.sh genkit-voice-ops             # -> printed bootstrap URL on :8101 (Zero-Node Go + Hardened Genkit Flagship)
 ```
 
 ---
 
 ## Sample Catalog
 
-Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/livebridge v0.17.0` from `proxy.golang.org` and `package.json` importing `@ghchinoy/livebridge@^0.17.0` from npm (paired with [`@ghchinoy/lustrous-lit`](https://github.com/ghchinoy/lustrous-lit) for consistent WCAG 2.1 AA light/dark/system UI across the Vite frontends, and matching `@layer lustrous` CSS tokens in the zero-Node Go samples):
+Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/livebridge v0.17.1` from `proxy.golang.org` and `package.json` importing `@ghchinoy/livebridge@^0.17.1` from npm (paired with [`@ghchinoy/lustrous-lit`](https://github.com/ghchinoy/lustrous-lit) for consistent WCAG 2.1 AA light/dark/system UI across the Vite frontends, and matching `@layer lustrous` CSS tokens in the zero-Node Go samples):
 
 | Sample | URL / Ports | Frontend Stack | Key `livebridge` Capabilities Proven |
 | :--- | :--- | :--- | :--- |
@@ -123,11 +125,11 @@ Every sample has its own standalone `go.mod` importing `github.com/ghchinoy/live
 
 ## Switching `@ghchinoy/livebridge` Source (`npm` / `local` / `tarball`)
 
-By default, all frontends install `@ghchinoy/livebridge` from the public npm registry (`^0.17.0`). When developing unreleased changes in a sibling `../livebridge` checkout, [`scripts/switch-ts-source.mjs`](scripts/switch-ts-source.mjs) switches all Vite frontends in one command:
+By default, all frontends install `@ghchinoy/livebridge` from the public npm registry (`^0.17.1`). When developing unreleased changes in a sibling `../livebridge` checkout, [`scripts/switch-ts-source.mjs`](scripts/switch-ts-source.mjs) switches all Vite frontends in one command:
 
 ```bash
-# 1. Public npm registry (^0.17.0) — default for external consumers & CI
-make use-npm VERSION=0.17.0
+# 1. Public npm registry (^0.17.1) — default for external consumers & CI
+make use-npm VERSION=0.17.1
 
 # 2. Local sibling checkout (file:../../../../livebridge) — fast local iteration
 make use-local

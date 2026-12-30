@@ -174,7 +174,8 @@
             model === 'gemini-live-duplex-1'
               ? { backchannel: 'LOW', interruption: 'HIGH' }
               : { greetFirst: true },
-          onToolTiming: (t) => appendLog(`🔧 ${t.name} (${t.durationMs} ms)`),
+          onToolTiming: (t) =>
+            appendLog(`🔧 ${t.name} (${t.execMs ?? t.roundTripMs ?? 0} ms)`),
         });
         startPolling();
       }

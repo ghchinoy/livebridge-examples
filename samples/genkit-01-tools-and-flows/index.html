@@ -188,12 +188,12 @@
         });
 
         if (useWS) {
-          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
           await session.connect({
             transport: 'websocket',
-            url: `${proto}//${location.host}/ws/live/${mode}`,
+            endpoint: `/ws/live/${mode}`,
             authConfigEndpoint: '/api/auth-config',
-            onToolTiming: (t) => appendLog(`🔧 ${t.name} completed in ${t.durationMs} ms`),
+            onToolTiming: (t) =>
+              appendLog(`🔧 ${t.name} completed in ${t.execMs ?? t.roundTripMs ?? 0} ms`),
           });
         } else {
           await session.connect({
@@ -207,7 +207,8 @@
               model === 'gemini-live-duplex-1'
                 ? { backchannel: 'LOW', interruption: 'HIGH' }
                 : { greetFirst: true },
-            onToolTiming: (t) => appendLog(`🔧 ${t.name} completed in ${t.durationMs} ms`),
+            onToolTiming: (t) =>
+              appendLog(`🔧 ${t.name} completed in ${t.execMs ?? t.roundTripMs ?? 0} ms`),
           });
         }
         activeSession = session;

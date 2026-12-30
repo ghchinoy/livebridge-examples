@@ -231,11 +231,9 @@
         });
 
         if (mode === 'live1-ws-alertbus') {
-          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-          const wsUrl = `${proto}//${location.host}/ws/live${seedOnReconnect ? '?seed=1' : ''}`;
           await session.connect({
             transport: 'websocket',
-            url: wsUrl,
+            endpoint: `/ws/live${seedOnReconnect ? '?seed=1' : ''}`,
             authConfigEndpoint: '/api/auth-config',
             onProactiveAlert: (msg) => {
               appendLog('ALERT_PUSH', `[${msg.id}/${msg.source}] ${msg.text || msg.summary}`);

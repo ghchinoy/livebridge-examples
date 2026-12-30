@@ -126,7 +126,7 @@ if [[ -n "${GO_PORT}" ]] && command -v lsof >/dev/null 2>&1; then
   fi
 fi
 
-if [[ -z "${GOOGLE_CLOUD_PROJECT:-}" && -z "${GEMINI_API_KEY:-}" ]]; then
+if [[ -z "${GOOGLE_CLOUD_PROJECT:-}" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE_API_KEY:-}" ]]; then
   if command -v gcloud >/dev/null 2>&1; then
     DETECTED_PROJ="$(gcloud config get project 2>/dev/null || true)"
     if [[ -n "${DETECTED_PROJ}" ]]; then
@@ -136,8 +136,8 @@ if [[ -z "${GOOGLE_CLOUD_PROJECT:-}" && -z "${GEMINI_API_KEY:-}" ]]; then
   fi
 fi
 
-if [[ -z "${GOOGLE_CLOUD_PROJECT:-}" && -z "${GEMINI_API_KEY:-}" ]]; then
-  err "Set GOOGLE_CLOUD_PROJECT (required for video avatars) or GEMINI_API_KEY before running."
+if [[ -z "${GOOGLE_CLOUD_PROJECT:-}" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE_API_KEY:-}" ]]; then
+  err "Set GOOGLE_CLOUD_PROJECT (required for video avatars) or GEMINI_API_KEY / GOOGLE_API_KEY before running."
   exit 1
 fi
 
@@ -147,6 +147,11 @@ fi
 
 if [[ "${SAMPLE}" == "tone-director" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE_API_KEY:-}" ]]; then
   warn "GEMINI_API_KEY is not set; Tone Director requires GEMINI_API_KEY (or GOOGLE_API_KEY) for both Live Interactions WebRTC and Gemini Decisions 2 API calls."
+fi
+
+if [[ "${SAMPLE}" == genkit-* && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE_API_KEY:-}" ]]; then
+  err "${SAMPLE} requires GEMINI_API_KEY (or GOOGLE_API_KEY) for Live Interactions WebRTC and Genkit Google AI calls."
+  exit 1
 fi
 
 PIDS=()

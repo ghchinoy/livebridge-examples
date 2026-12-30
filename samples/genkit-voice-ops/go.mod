@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/firebase/genkit/go v1.15.0
-	github.com/ghchinoy/livebridge v0.17.0
+	github.com/ghchinoy/livebridge v0.17.1
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0

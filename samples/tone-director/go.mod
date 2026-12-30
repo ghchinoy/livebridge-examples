@@ -3,7 +3,7 @@ module tone-director
 go 1.26.12
 
 require (
-	github.com/ghchinoy/livebridge v0.17.0
+	github.com/ghchinoy/livebridge v0.17.1
 	google.golang.org/genai v1.84.0
 )
 

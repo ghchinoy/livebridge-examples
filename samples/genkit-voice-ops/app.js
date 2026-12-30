@@ -154,10 +154,9 @@ async function connect(seed = false) {
   });
 
   if (mode === 'ws') {
-    const wsURL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/live${seed ? '?seed=1' : ''}`;
     await session.connect({
       transport: 'websocket',
-      url: wsURL,
+      endpoint: `/ws/live${seed ? '?seed=1' : ''}`,
       authConfigEndpoint: '/api/auth-config',
     });
   } else {
