@@ -14,14 +14,16 @@
 
 import { defineConfig } from 'vite';
 
+const backendPort = process.env.BACKEND_PORT || process.env.PORT || '8097';
+
 export default defineConfig({
   resolve: {
     dedupe: ['lit'],
   },
   server: {
-    port: 5186,
+    port: Number(process.env.VITE_PORT || 5186),
     proxy: {
-      '/api': { target: 'http://localhost:8097', changeOrigin: true },
+      '/api': { target: `http://localhost:${backendPort}`, changeOrigin: true },
     },
   },
 });

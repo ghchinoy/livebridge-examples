@@ -115,13 +115,34 @@ default_go_port() {
   esac
 }
 
+default_vite_port() {
+  case "$1" in
+    visual-concierge)       echo "5181" ;;
+    whiteboard-architect)   echo "5182" ;;
+    bilingual-coach)        echo "5183" ;;
+    antigravity-voice-desk) echo "5185" ;;
+    tone-director)          echo "5186" ;;
+    *)                      echo "" ;;
+  esac
+}
+
 GO_PORT="${PORT:-$(default_go_port "${SAMPLE}")}"
+VITE_PORT="${VITE_PORT:-$(default_vite_port "${SAMPLE}")}"
 if [[ -n "${GO_PORT}" ]] && command -v lsof >/dev/null 2>&1; then
   OCCUPIED="$(lsof -nP -iTCP:"${GO_PORT}" -sTCP:LISTEN 2>/dev/null || true)"
   if [[ -n "${OCCUPIED}" ]]; then
     err "Port :${GO_PORT} is already in use (cannot start ${SAMPLE} Go backend):"
     echo "${OCCUPIED}" >&2
-    err "Stop that process or override PORT=<free-port> (and update vite.config.ts proxy if using Vite)."
+    err "Stop that process or override PORT=<free-port>."
+    exit 1
+  fi
+fi
+if [[ -d "${SAMPLE_DIR}/frontend" && -n "${VITE_PORT}" ]] && command -v lsof >/dev/null 2>&1; then
+  OCCUPIED_VITE="$(lsof -nP -iTCP:"${VITE_PORT}" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "${OCCUPIED_VITE}" ]]; then
+    err "Vite port :${VITE_PORT} is already in use (cannot start ${SAMPLE} frontend):"
+    echo "${OCCUPIED_VITE}" >&2
+    err "Stop that process or override VITE_PORT=<free-port>."
     exit 1
   fi
 fi
@@ -177,6 +198,12 @@ if [[ -d "${SAMPLE_DIR}/frontend" ]]; then
     info "Installing frontend dependencies for ${SAMPLE}..."
     (cd "${SAMPLE_DIR}/frontend" && npm install --no-audit --no-fund)
   fi
+
+  if [[ -n "${VITE_PORT}" && -z "${DEV_FRONTEND_URL:-}" ]]; then
+    export DEV_FRONTEND_URL="http://localhost:${VITE_PORT}"
+  fi
+  export BACKEND_PORT="${GO_PORT}"
+  export VITE_PORT
 
   info "Starting Go backend in samples/${SAMPLE} (:${GO_PORT})..."
   (cd "${SAMPLE_DIR}" && go run .) &

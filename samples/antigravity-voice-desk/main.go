@@ -57,7 +57,7 @@ func main() {
 
 	guard, err := auth.NewServerGuardFromEnv(auth.ServerGuardConfig{
 		MaxConcurrentSessions: defaultMaxConcurrentSessions,
-		DevFrontendURL:        envOr("DEV_FRONTEND_URL", "http://localhost:5185"),
+		DevFrontendURL:        os.Getenv(auth.EnvDevFrontendURL),
 	})
 	if err != nil {
 		log.Fatal(err)

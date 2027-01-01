@@ -153,6 +153,39 @@ func newBriefingMux(connector livebridge.Connector, alerts *livebridge.AlertBus,
 	return newBriefingHandler(connector, alerts, store, defaultModel, briefingOptions{})
 }
 
+type ownerAlertPool struct {
+	mu         sync.Mutex
+	defaultBus *livebridge.AlertBus
+	maxBacklog int
+	buses      map[string]*livebridge.AlertBus
+}
+
+func newOwnerAlertPool(defaultBus *livebridge.AlertBus, maxBacklog int) *ownerAlertPool {
+	if defaultBus == nil {
+		defaultBus = livebridge.NewAlertBus(maxBacklog)
+	}
+	return &ownerAlertPool{
+		defaultBus: defaultBus,
+		maxBacklog: maxBacklog,
+		buses:      make(map[string]*livebridge.AlertBus),
+	}
+}
+
+func (p *ownerAlertPool) forOwner(ownerKey string) *livebridge.AlertBus {
+	key := strings.TrimSpace(ownerKey)
+	if key == "" || key == "anonymous" || strings.HasPrefix(key, "loopback") {
+		return p.defaultBus
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	bus := p.buses[key]
+	if bus == nil {
+		bus = livebridge.NewAlertBus(p.maxBacklog)
+		p.buses[key] = bus
+	}
+	return bus
+}
+
 func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.AlertBus, store *actionStore, defaultModel string, opts briefingOptions) http.Handler {
 	origins := livebridge.NewOriginPolicyFromEnv()
 	guard := opts.guard
@@ -186,6 +219,7 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 	mux.HandleFunc("OPTIONS /api/actions", origins.WithCORS(func(http.ResponseWriter, *http.Request) {}))
 
 	var memoSeq atomic.Uint64
+	ownerAlerts := newOwnerAlertPool(alerts, 16)
 	memoHandler := memoAuthMiddleware(guard.Authenticator(), memoSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var p memoPayload
@@ -200,7 +234,7 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 			p.Subject = "Canary telemetry summary"
 		}
 		id := fmt.Sprintf("memo-%d", memoSeq.Add(1))
-		alerts.Publish(livebridge.Alert{
+		ownerAlerts.forOwner(auth.OwnerKey(r.Context())).Publish(livebridge.Alert{
 			ID:        id,
 			Source:    p.From,
 			Type:      "memo",
@@ -218,7 +252,11 @@ func newBriefingHandler(connector livebridge.Connector, alerts *livebridge.Alert
 		Connector:    connector,
 		OriginPolicy: origins,
 		Registry:     reg,
-		AlertBus:     alerts,
+		SessionSetup: func(_ context.Context, r *http.Request, _ livebridge.SessionSpec) (livebridge.SessionHooks, error) {
+			return livebridge.SessionHooks{
+				AlertBus: ownerAlerts.forOwner(auth.OwnerKey(r.Context())),
+			}, nil
+		},
 		FormatAlert: func(a livebridge.Alert) (string, any) {
 			prompt := livebridge.FormatUntrustedAlert(
 				"Summarize this incoming memo in one crisp spoken sentence and ask if the user wants to log an action item.",
