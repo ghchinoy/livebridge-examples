@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/firebase/genkit/go v1.15.0
-	github.com/ghchinoy/livebridge v0.17.1
+	github.com/ghchinoy/livebridge v0.18.0
 )
 
 require (
