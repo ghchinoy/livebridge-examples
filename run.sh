@@ -162,6 +162,10 @@ if [[ -z "${GOOGLE_CLOUD_PROJECT:-}" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE
   exit 1
 fi
 
+if [[ -n "${GOOGLE_CLOUD_PROJECT:-}" && ( -n "${GEMINI_API_KEY:-}" || -n "${GOOGLE_API_KEY:-}" ) ]]; then
+  info "Both GOOGLE_CLOUD_PROJECT (${GOOGLE_CLOUD_PROJECT}) and GEMINI_API_KEY are set: Bidi WS routes prefer Vertex AI unless GOOGLE_GENAI_USE_VERTEXAI=false; WebRTC/duplex routes use GEMINI_API_KEY."
+fi
+
 if [[ "${SAMPLE}" == "antigravity-voice-desk" && -z "${GEMINI_API_KEY:-}" && -z "${GOOGLE_API_KEY:-}" ]]; then
   warn "GEMINI_API_KEY is not set; Antigravity Managed Agents and chart downloads require GEMINI_API_KEY (GOOGLE_CLOUD_PROJECT only covers the voice/avatar edge)."
 fi
@@ -226,6 +230,7 @@ if [[ -d "${SAMPLE_DIR}/frontend" ]]; then
   done
 
   ok "Starting Vite frontend for ${SAMPLE} (press Ctrl+C to stop both)..."
+  info "Note: Protected samples require the one-time ?bootstrap=... URL printed by the Go backend above (opening bare localhost returns 401 by design)."
   (cd "${SAMPLE_DIR}/frontend" && npm run dev) &
   PIDS+=("$!")
   wait
